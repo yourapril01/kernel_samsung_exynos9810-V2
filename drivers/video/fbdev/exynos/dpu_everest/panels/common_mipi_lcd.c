@@ -661,6 +661,6 @@ struct dsim_lcd_driver common_mipi_lcd_driver = {
 	.doze		= common_lcd_doze,
 	.doze_suspend	= common_lcd_doze_suspend,
 #ifdef CONFIG_SUPPORT_DSU
-	.mres = common_lcd_dsu,
+	.mres		= common_lcd_dsu,
 #endif
 };
