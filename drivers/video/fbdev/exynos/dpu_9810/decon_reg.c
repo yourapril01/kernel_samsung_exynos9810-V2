@@ -1790,7 +1790,6 @@ int decon_reg_init(u32 id, u32 dsi_idx, struct decon_param *p)
 {
 	struct decon_lcd *lcd_info = p->lcd_info;
 	struct decon_mode_info *psr = &p->psr;
-	enum decon_scaler_path s_path = SCALERPATH_OFF;
 
 	/*
 	 * DECON does not need to start, if DECON is already
@@ -1832,10 +1831,6 @@ int decon_reg_init(u32 id, u32 dsi_idx, struct decon_param *p)
 		if (psr->psr_mode == DECON_MIPI_COMMAND_MODE)
 			decon_reg_set_trigger(id, psr, DECON_TRIG_DISABLE);
 	}
-
-	/* FIXME: DECON_T dedicated to PRE_WB */
-	if (p->psr.out_type == DECON_OUT_WB)
-		decon_reg_set_data_path(id, DPATH_WBPRE_ONLY, s_path);
 
 	/* asserted interrupt should be cleared before initializing decon hw */
 	decon_reg_clear_int_all(id);
@@ -1957,10 +1952,8 @@ int decon_reg_stop_inst(u32 id, u32 dsi_idx, struct decon_mode_info *psr)
 
 	decon_reg_update_req_global(id);
 
-#if defined(CONFIG_EXYNOS_DISPLAYPORT)
 	if (psr->out_type == DECON_OUT_DP)
 		displayport_reg_lh_p_ch_power(0);
-#endif
 
 	/* timeout : 1 / fps + 20% margin */
 	timeout_value = 1000 / decon->lcd_info->fps * 12 / 10 + 5;
@@ -1976,15 +1969,15 @@ int decon_reg_stop_inst(u32 id, u32 dsi_idx, struct decon_mode_info *psr)
  *	1. perframe off
  *	2. instant off
  */
-int decon_reg_stop(u32 id, u32 dsi_idx, struct decon_mode_info *psr, bool rst)
+int decon_reg_stop(u32 id, u32 dsi_idx, struct decon_mode_info *psr)
 {
 	int ret = 0;
 
 	if (psr->out_type == DECON_OUT_DP) {
+		displayport_reg_set_interrupt_mask(VIDEO_FIFO_UNDER_FLOW_MASK, 0);
 		ret = decon_reg_stop_inst(id, dsi_idx, psr);
 		if (ret < 0)
 			decon_err("%s, failed to DP instant_stop\n", __func__);
-		decon_reg_set_te_qactive_pll_mode(id, 0);
 	} else {
 		/* call perframe stop */
 		ret = decon_reg_stop_perframe(id, dsi_idx, psr);
@@ -1997,9 +1990,25 @@ int decon_reg_stop(u32 id, u32 dsi_idx, struct decon_mode_info *psr, bool rst)
 		}
 	}
 
-	/* assert reset when stopped normally or requested */
-	if (!ret && rst)
+	if (!ret)
 		decon_reg_reset(id);
+
+	return ret;
+}
+
+int decon_reg_stop_tui(u32 id, u32 dsi_idx, struct decon_mode_info *psr)
+{
+	int ret = 0;
+
+	/* call perframe stop */
+	ret = decon_reg_stop_perframe(id, dsi_idx, psr);
+	if (ret < 0) {
+		decon_err("%s, failed to perframe_stop\n", __func__);
+		/* if fails, call decon instant off */
+		ret = decon_reg_stop_inst(id, dsi_idx, psr);
+		if (ret < 0)
+			decon_err("%s, failed to instant_stop\n", __func__);
+	}
 
 	return ret;
 }
@@ -2233,6 +2242,15 @@ void decon_reg_set_window_control(u32 id, int win_idx,
 }
 
 
+void decon_reg_update_req_and_unmask(u32 id, struct decon_mode_info *psr)
+{
+	decon_reg_update_req_global(id);
+
+	if (psr->psr_mode == DECON_MIPI_COMMAND_MODE)
+		decon_reg_set_trigger(id, psr, DECON_TRIG_ENABLE);
+}
+
+
 int decon_reg_wait_update_done_and_mask(u32 id,
 		struct decon_mode_info *psr, u32 timeout)
 {
@@ -2308,24 +2326,128 @@ u32 decon_reg_get_height(u32 id, int dsi_mode)
 	return 0;
 }
 
-void decon_reg_set_mres(u32 id, struct decon_param *p)
-{
-	struct decon_lcd *lcd_info = p->lcd_info;
-	struct decon_mode_info *psr = &p->psr;
-	u32 overlap_w = 0;
+const double decon_clocks_table[][CLK_ID_MAX] = {
+	/* VCLK, ECLK, ACLK, PCLK, DISP_PLL, resolution, MIC_ratio, DSC count */
+	{  71,   168, 400, 66,   71, 1080 * 1920,    MIC_COMP_BYPASS,  0},
+	{  63,   168, 400, 66,   63, 1440 * 2560, MIC_COMP_RATIO_1_2,  0},
+	{41.7, 137.5, 400, 66, 62.5, 1440 * 2560, MIC_COMP_RATIO_1_3,  0},
+	{ 141, 137.5, 400, 66,  141, 1440 * 2560,    MIC_COMP_BYPASS,  0},
+	{  42,   337, 400, 66,   42, 1440 * 2560,    MIC_COMP_BYPASS,  1},
+	{  42,   168, 400, 66,   42, 1440 * 2560,    MIC_COMP_BYPASS,  2},
+};
 
-	if (lcd_info->mode != DECON_MIPI_COMMAND_MODE) {
-		dsim_info("%s: mode[%d] doesn't support multi resolution\n",
-				__func__, lcd_info->mode);
-		return;
+void decon_reg_get_clock_ratio(struct decon_clocks *clks,
+				struct decon_lcd *lcd_info)
+{
+	int i = (sizeof(decon_clocks_table) /
+			sizeof(decon_clocks_table[0]) - 1);
+
+	/* set reset value */
+	clks->decon[CLK_ID_VCLK] = decon_clocks_table[0][CLK_ID_VCLK];
+	clks->decon[CLK_ID_ECLK] = decon_clocks_table[0][CLK_ID_ECLK];
+	clks->decon[CLK_ID_ACLK] = decon_clocks_table[0][CLK_ID_ACLK];
+	clks->decon[CLK_ID_PCLK] = decon_clocks_table[0][CLK_ID_PCLK];
+	clks->decon[CLK_ID_DPLL] = decon_clocks_table[0][CLK_ID_DPLL];
+
+	for (; i >= 0; i--) {
+		if (decon_clocks_table[i][CLK_ID_RESOLUTION]
+				!= lcd_info->xres * lcd_info->yres) {
+			continue;
+		}
+
+		if (!lcd_info->mic_enabled && !lcd_info->dsc_enabled) {
+			if (decon_clocks_table[i][CLK_ID_MIC_RATIO]
+					!= MIC_COMP_BYPASS)
+				continue;
+		}
+
+		if (lcd_info->mic_enabled) {
+			if (decon_clocks_table[i][CLK_ID_MIC_RATIO]
+					!= lcd_info->mic_ratio)
+				continue;
+		}
+
+		if (lcd_info->dsc_enabled) {
+			if (decon_clocks_table[i][CLK_ID_DSC_RATIO]
+					!= lcd_info->dsc_cnt)
+				continue;
+		}
+
+		clks->decon[CLK_ID_VCLK] = decon_clocks_table[i][CLK_ID_VCLK];
+		clks->decon[CLK_ID_ECLK] = decon_clocks_table[i][CLK_ID_ECLK];
+		clks->decon[CLK_ID_ACLK] = decon_clocks_table[i][CLK_ID_ACLK];
+		clks->decon[CLK_ID_PCLK] = decon_clocks_table[i][CLK_ID_PCLK];
+		clks->decon[CLK_ID_DPLL] = decon_clocks_table[i][CLK_ID_DPLL];
+		break;
 	}
 
-	decon_reg_set_blender_bg_image_size(id, psr->dsi_mode, lcd_info);
-	decon_reg_set_scaled_image_size(id, psr->dsi_mode, lcd_info);
+	decon_dbg("%s: VCLK %ld ECLK %ld ACLK %ld PCLK %ld DPLL %ld\n",
+		__func__,
+		clks->decon[CLK_ID_VCLK],
+		clks->decon[CLK_ID_ECLK],
+		clks->decon[CLK_ID_ACLK],
+		clks->decon[CLK_ID_PCLK],
+		clks->decon[CLK_ID_DPLL]);
+}
+
+#ifdef CONFIG_SUPPORT_DSU
+void decon_reg_set_dsu(u32 id, enum decon_dsi_mode dsi_mode,
+		struct decon_param *p)
+{
+	u32 width;
+	u32 overlap_w = 0;
+	enum decon_rgb_order rgb_order = DECON_RGB;
+	enum decon_scaler_path s_path = SCALERPATH_OFF;
+	enum decon_data_path d_path = DPATH_DSCENC0_OUTFIFO0_DSIMIF0;
+	struct decon_lcd *lcd_info = p->lcd_info;
+
+	width = lcd_info->xres;
+
+	decon_info("%s: xres : %d, yres : %d\n",
+		__func__, lcd_info->xres, lcd_info->yres);
+
+	decon_reg_set_blender_bg_image_size(id, dsi_mode, lcd_info);
+
+	decon_reg_set_scaled_image_size(id, dsi_mode, lcd_info);
 
 	if (lcd_info->dsc_enabled)
-		dsc_reg_init(id, p, overlap_w, 0);
+		rgb_order = DECON_RGB;
 	else
-		decon_reg_config_data_path_size(id, lcd_info->xres,
-				lcd_info->yres, overlap_w, NULL, p);
+		rgb_order = DECON_BGR;
+	decon_reg_set_rgb_order(id, rgb_order);
+
+	if (lcd_info->dsc_enabled) {
+		if (lcd_info->dsc_cnt == 1)
+			d_path = (id == 0) ?
+				DPATH_DSCENC0_OUTFIFO0_DSIMIF0 :
+				DECON2_DSCENC2_OUTFIFO0_DPIF;
+		else if (lcd_info->dsc_cnt == 2 && !id)
+			d_path = DPATH_DSCC_DSCENC01_OUTFIFO01_DSIMIF0;
+		else
+			decon_err("[decon%d] dsc_cnt=%d : not supported\n",
+				id, lcd_info->dsc_cnt);
+
+		decon_reg_set_data_path(id, d_path, s_path);
+		/* call decon_reg_config_data_path_size () inside */
+		dsc_reg_init(id, p, overlap_w, 0);
+	} else {
+		if (dsi_mode == DSI_MODE_DUAL_DSI)
+			d_path = DPATH_NOCOMP_SPLITTER_OUTFIFO01_DSIMIF01;
+		else
+			d_path = (id == 0) ?
+				DPATH_NOCOMP_OUTFIFO0_DSIMIF0 :
+				DECON2_NOCOMP_OUTFIFO0_DPIF;
+
+		decon_reg_set_data_path(id, d_path, s_path);
+
+		decon_reg_config_data_path_size(id,
+			lcd_info->xres, lcd_info->yres, overlap_w, NULL, p);
+	}
+	decon_reg_per_frame_off(id);
+
+	decon_reg_set_rgb_order(id, rgb_order);
+	//decon_reg_config_data_path_size(id, width, lcd_info->yres, overlap_w);
+	//decon_reg_set_dispif_size(id, width, lcd_info->yres);
 }
+#endif
+

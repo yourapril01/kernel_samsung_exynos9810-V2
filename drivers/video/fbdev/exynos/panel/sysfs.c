@@ -2969,27 +2969,6 @@ static ssize_t isc_defect_store(struct device *dev,
 
 #endif
 
-static ssize_t fix_green_screen_show(struct device *dev,
-	struct device_attribute *attr, char *buf)
-{
-	return snprintf(buf, PAGE_SIZE, "%u\n", READ_ONCE(fix_green_screen));
-}
-
-static ssize_t fix_green_screen_store(struct device *dev,
-	struct device_attribute *attr, const char *buf, size_t size)
-{
-	unsigned int value;
-	int rc;
-
-	rc = kstrtouint(buf, 0, &value);
-	if (rc < 0)
-		return rc;
-
-	WRITE_ONCE(fix_green_screen, value);
-	dev_info(dev, "%s: %u\n", __func__, value);
-
-	return size;
-}
 
 struct device_attribute panel_attrs[] = {
 	__PANEL_ATTR_RO(lcd_type, 0444),
@@ -3067,7 +3046,6 @@ struct device_attribute panel_attrs[] = {
 #ifdef CONFIG_SUPPORT_ISC_DEFECT
 	__PANEL_ATTR_RW(isc_defect, 0664),
 #endif
-	__PANEL_ATTR_RW(fix_green_screen, 0664),
 };
 
 int panel_sysfs_probe(struct panel_device *panel)

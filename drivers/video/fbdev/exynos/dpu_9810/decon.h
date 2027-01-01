@@ -53,17 +53,17 @@
 #include "disp_err.h"
 #endif
 
+#ifdef CONFIG_SUPPORT_DSU
+#include "dsu.h"
+#endif
 #define MAX_DECON_CNT		3
 #define SUCCESS_EXYNOS_SMC	0
-
-#define DISP_RESTRICTION_VER	20180608
 
 extern struct ion_device *ion_exynos;
 extern struct decon_device *decon_drvdata[MAX_DECON_CNT];
 extern int decon_log_level;
 extern int dpu_bts_log_level;
 extern int win_update_log_level;
-extern int dpu_mres_log_level;
 extern int decon_systrace_enable;
 extern struct decon_bts_ops decon_bts_control;
 
@@ -78,7 +78,7 @@ extern struct decon_bts_ops decon_bts_control;
 #define VSYNC_TIMEOUT_MSEC	200
 #define DEFAULT_BPP		32
 #define MAX_DECON_WIN		6
-#define MAX_DPP_SUBDEV		7
+#define MAX_DPP_SUBDEV		6
 #define MIN_WIN_BLOCK_WIDTH	8
 #define MIN_WIN_BLOCK_HEIGHT	1
 #define FD_TRY_CNT		3
@@ -115,27 +115,27 @@ void dpu_debug_printk(const char *function_name, const char *format, ...);
 #define decon_err(fmt, ...)							\
 	do {									\
 		if (decon_log_level >= 3) {					\
-			pr_err(pr_fmt("decon: "fmt), ##__VA_ARGS__);			\
+			pr_err(pr_fmt(fmt), ##__VA_ARGS__);			\
 		}								\
 	} while (0)
 
 #define decon_warn(fmt, ...)							\
 	do {									\
 		if (decon_log_level >= 4) {					\
-			pr_warn(pr_fmt("decon: "fmt), ##__VA_ARGS__);			\
+			pr_warn(pr_fmt(fmt), ##__VA_ARGS__);			\
 		}								\
 	} while (0)
 
 #define decon_info(fmt, ...)							\
 	do {									\
 		if (decon_log_level >= 6)					\
-			pr_info(pr_fmt("decon: "fmt), ##__VA_ARGS__);			\
+			pr_info(pr_fmt(fmt), ##__VA_ARGS__);			\
 	} while (0)
 
 #define decon_dbg(fmt, ...)							\
 	do {									\
 		if (decon_log_level >= 7)					\
-			pr_info(pr_fmt("decon: "fmt), ##__VA_ARGS__);			\
+			pr_info(pr_fmt(fmt), ##__VA_ARGS__);			\
 	} while (0)
 
 #define DPU_DEBUG_WIN(fmt, args...)						\
@@ -162,23 +162,6 @@ void dpu_debug_printk(const char *function_name, const char *format, ...);
 			dpu_debug_printk("BTS", fmt, ##args);			\
 	} while (0)
 
-#define DPU_DEBUG_MRES(fmt, args...)						\
-	do {									\
-		if (dpu_mres_log_level >= 7)					\
-			dpu_debug_printk("MRES", fmt,  ##args);			\
-	} while (0)
-
-#define DPU_INFO_MRES(fmt, args...)						\
-	do {									\
-		if (dpu_mres_log_level >= 6)					\
-			dpu_debug_printk("MRES", fmt,  ##args);			\
-	} while (0)
-
-#define DPU_ERR_MRES(fmt, args...)						\
-	do {									\
-		if (dpu_mres_log_level >= 3)					\
-			dpu_debug_printk("MRES", fmt, ##args);			\
-	} while (0)
 
 /* DECON systrace related */
 void tracing_mark_write(struct decon_device *decon, char id, char *str1, int value);
@@ -197,7 +180,6 @@ enum decon_out_type {
 	DECON_OUT_DSI = 0,
 	DECON_OUT_EDP,
 	DECON_OUT_DP,
-	DECON_OUT_WB
 };
 
 enum decon_dsi_mode {
@@ -300,7 +282,6 @@ enum decon_idma_type {
 	IDMA_VG1,
 	IDMA_VGF0,
 	IDMA_VGF1, /* VGRF in case of Exynos9810 */
-	ODMA_WB,
 	MAX_DECON_DMA_TYPE,
 };
 
@@ -312,9 +293,13 @@ enum decon_idma_type {
 enum decon_state {
 	DECON_STATE_INIT = 0,
 	DECON_STATE_ON,
+#ifdef CONFIG_SUPPORT_DOZE
 	DECON_STATE_DOZE,
+#endif
 	DECON_STATE_HIBER,
+#ifdef CONFIG_SUPPORT_DOZE
 	DECON_STATE_DOZE_SUSPEND,
+#endif
 	DECON_STATE_OFF,
 	DECON_STATE_TUI,
 };
@@ -359,9 +344,6 @@ enum decon_data_path {
 	DPATH_DSCC_DSCENC01_OUTFIFO01_DSIMIF1	= 0x0B2,
 	/* DSCC,DSC_ENC0/1 - OUTFIFO01 DSIM_IF0/1*/
 	DPATH_DSCC_DSCENC01_OUTFIFO01_DSIMIF01	= 0x0B3,
-
-	/* WB_PRE */
-	DPATH_WBPRE_ONLY			= 0x100,
 
 	/* No comp - OUTFIFO0 DSIM_IF0 */
 	DECON1_NOCOMP_OUTFIFO0_DSIMIF0	= 0x001,
@@ -502,16 +484,6 @@ enum dpp_hdr_standard {
 	DPP_HDR_HLG,
 };
 
-enum decon_color_mode {
-	HAL_COLOR_MODE_NATIVE = 0,
-	HAL_COLOR_MODE_NUM_MAX,
-};
-
-struct decon_color_mode_info {
-	int index;
-	u32 color_mode;
-};
-
 struct decon_clocks {
 	unsigned long decon[CLK_ID_DPLL + 1];
 };
@@ -597,8 +569,6 @@ struct decon_win_config {
 		DECON_WIN_STATE_BUFFER,
 		DECON_WIN_STATE_UPDATE,
 		DECON_WIN_STATE_CURSOR,
-		DECON_WIN_STATE_MRESOL = 0x10000,
-		DECON_WIN_STATE_FINGERPRINT = 0x20000,
 	} state;
 
 	/* Reusability:This struct is used for IDMA and ODMA */
@@ -620,6 +590,15 @@ struct decon_win_config {
 			/* source framebuffer coordinates */
 			struct decon_frame		src;
 		};
+#ifdef CONFIG_SUPPORT_DSU
+		struct {
+			int left;
+			int top;
+			int right;
+			int bottom;
+			int mode;
+		};
+#endif
 	};
 	/* destination OSD coordinates */
 	struct decon_frame dst;
@@ -654,42 +633,27 @@ struct decon_reg_data {
 	/* cursor async */
 	bool is_cursor_win[MAX_DECON_WIN];
 	int cursor_win;
-
-	bool mres_update;
-	u32 lcd_width;
-	u32 lcd_height;
-	int mres_idx;
+#ifdef CONFIG_SUPPORT_DSU
+	struct dsu_info dsu;
+#endif
 };
 
-struct decon_win_config_extra {
-	int remained_frames;
-	u32 reserved[7];
-};
-
-struct decon_win_config_data_old_alt {
-	int	retire_fence;
-	int	fd_odma;
-	struct decon_win_config config[MAX_DECON_WIN + 1];
-};
-
+#ifdef CONFIG_SUPPORT_DSU
 struct decon_win_config_data_old {
 	int	retire_fence;
 	int	fd_odma;
-	struct decon_win_config config[MAX_DECON_WIN + 2];
-};
-
-struct decon_win_config_data_alt {
-	int	retire_fence;
-	int	fd_odma;
 	struct decon_win_config config[MAX_DECON_WIN + 1];
-	struct decon_win_config_extra extra;
 };
+#endif
 
 struct decon_win_config_data {
 	int	retire_fence;
 	int	fd_odma;
+#ifdef CONFIG_SUPPORT_DSU
 	struct decon_win_config config[MAX_DECON_WIN + 2];
-	struct decon_win_config_extra extra;
+#else
+	struct decon_win_config config[MAX_DECON_WIN + 1];
+#endif
 };
 
 enum hwc_ver {
@@ -711,15 +675,6 @@ struct dpu_size_info {
 	u32 h_in;
 	u32 w_out;
 	u32 h_out;
-};
-
-struct decon_display_mode {
-	uint32_t index;
-	uint32_t width;
-	uint32_t height;
-	uint32_t mm_width;
-	uint32_t mm_height;
-	uint32_t fps;
 };
 
 #ifdef CONFIG_DECON_EVENT_LOG
@@ -795,8 +750,10 @@ typedef enum dpu_event_type {
 	DPU_EVT_WINUP_UPDATE_REGION,
 	DPU_EVT_WINUP_FLAGS,
 	DPU_EVT_WINUP_APPLY_REGION,
+#ifdef CONFIG_SUPPORT_DOZE
 	DPU_EVT_DOZE,
 	DPU_EVT_DOZE_SUSPEND,
+#endif
 	DPU_EVT_MAX, /* End of EVENT */
 } dpu_event_t;
 
@@ -1011,7 +968,6 @@ struct decon_debug {
 #endif
 	struct dentry *debug_recovery_cnt;
 	struct dentry *debug_cmd_lp_ref;
-	struct dentry *debug_mres;
 
 	struct dpu_log *event_log;
 	u32 event_log_cnt;
@@ -1031,7 +987,6 @@ struct decon_update_regs {
 	struct task_struct *thread;
 	struct kthread_worker worker;
 	struct kthread_work work;
-	atomic_t remaining_frame;
 };
 
 struct decon_vsync {
@@ -1110,7 +1065,6 @@ struct decon_bts {
 	struct pm_qos_request int_qos;
 	struct pm_qos_request disp_qos;
 	u32 scen_updated;
-	u32 used_cnt;
 };
 
 /* cursor async */
@@ -1178,7 +1132,6 @@ struct decon_device {
 #ifdef CONFIG_LOGGING_BIGDATA_BUG
 	int eint_pend;
 #endif
-	int	update_regs_list_cnt;
 
 	u32 prev_protection_bitmask;
 	unsigned long prev_aclk_khz;
@@ -1199,10 +1152,11 @@ struct decon_device {
 #ifdef CONFIG_DISPLAY_USE_INFO
 	struct notifier_block dpui_notif;
 #endif
+#ifdef CONFIG_SUPPORT_DSU
+	struct dsu_info dsu;
+#endif
 	/* systrace */
 	struct decon_systrace_data systrace;
-
-	bool mres_enabled;
 };
 
 static inline struct decon_device *get_decon_drvdata(u32 id)
@@ -1312,13 +1266,6 @@ void decon_destroy_fsync_thread(struct decon_device *decon);
 int decon_create_psr_info(struct decon_device *decon);
 void decon_destroy_psr_info(struct decon_device *decon);
 
-/* DECON to writeback interface functions */
-int decon_wb_register_irq(struct decon_device *decon);
-void decon_wb_free_irq(struct decon_device *decon);
-int decon_wb_get_clocks(struct decon_device *decon);
-void decon_wb_set_clocks(struct decon_device *decon);
-int decon_wb_get_out_sd(struct decon_device *decon);
-
 /* DECON to DISPLAYPORT interface functions */
 int decon_displayport_register_irq(struct decon_device *decon);
 void decon_displayport_free_irq(struct decon_device *decon);
@@ -1350,10 +1297,6 @@ void dpu_set_win_update_config(struct decon_device *decon,
 		struct decon_reg_data *regs);
 void dpu_set_win_update_partial_size(struct decon_device *decon,
 		struct decon_rect *up_region);
-
-/* multi-resolution related function */
-void dpu_set_mres_config(struct decon_device *decon, struct decon_reg_data *regs);
-
 /* cursor async */
 void dpu_cursor_win_update_config(struct decon_device *decon,
 		struct decon_reg_data *regs);
@@ -1527,9 +1470,13 @@ void log_decon_bigdata(struct decon_device *decon);
 
 enum disp_pwr_mode {
 	DISP_PWR_OFF = 0,
+#ifdef CONFIG_SUPPORT_DOZE
 	DISP_PWR_DOZE,
+#endif
 	DISP_PWR_NORMAL,
+#ifdef CONFIG_SUPPORT_DOZE
 	DISP_PWR_DOZE_SUSPEND,
+#endif
 	DISP_PWR_MAX,
 };
 
@@ -1544,22 +1491,33 @@ static inline bool IS_DECON_ON_STATE(struct decon_device *decon)
 {
 	return decon->state == DECON_STATE_INIT ||
 		decon->state == DECON_STATE_ON ||
+#ifdef CONFIG_SUPPORT_DOZE
 		decon->state == DECON_STATE_DOZE ||
+#endif
 		decon->state == DECON_STATE_TUI;
 }
 
 static inline bool IS_DECON_OFF_STATE(struct decon_device *decon)
 {
 	return decon->state == DECON_STATE_HIBER ||
+#ifdef CONFIG_SUPPORT_DOZE
 		decon->state == DECON_STATE_DOZE_SUSPEND ||
+#endif
 		decon->state == DECON_STATE_OFF;
 }
 
+#ifdef CONFIG_SUPPORT_DOZE
 static inline bool IS_DECON_DOZE_STATE(struct decon_device *decon)
 {
 	return decon->state == DECON_STATE_DOZE ||
 		decon->state == DECON_STATE_DOZE_SUSPEND;
 }
+#else
+static inline bool IS_DECON_DOZE_STATE(struct decon_device *decon)
+{
+	return false;
+}
+#endif
 
 static inline bool IS_DECON_HIBER_STATE(struct decon_device *decon)
 {
@@ -1567,28 +1525,41 @@ static inline bool IS_DECON_HIBER_STATE(struct decon_device *decon)
 }
 
 /* CAL APIs list */
+void dpu_reg_set_qactive_pll(u32 id, u32 en);
 int decon_reg_init(u32 id, u32 dsi_idx, struct decon_param *p);
 //void decon_reg_init_probe(u32 id, u32 dsi_idx, struct decon_param *p);
 int decon_reg_start(u32 id, struct decon_mode_info *psr);
-int decon_reg_stop(u32 id, u32 dsi_idx, struct decon_mode_info *psr, bool rst);
+int decon_reg_stop_perframe(u32 id, u32 dsi_idx, struct decon_mode_info *psr);
+int decon_reg_stop_inst(u32 id, u32 dsi_idx, struct decon_mode_info *psr);
+int decon_reg_reset(u32 id);
+void decon_reg_direct_on_off(u32 id, u32 en);
+int decon_reg_stop(u32 id, u32 dsi_idx, struct decon_mode_info *psr);
+int decon_reg_stop_tui(u32 id, u32 dsi_idx, struct decon_mode_info *psr);
 void decon_reg_release_resource(u32 id, struct decon_mode_info *psr);
 void decon_reg_set_int(u32 id, struct decon_mode_info *psr, u32 en);
 void decon_reg_set_window_control(u32 id, int win_idx,
 		struct decon_window_regs *regs, u32 winmap_en);
+void decon_reg_update_req_and_unmask(u32 id, struct decon_mode_info *psr);
 int decon_reg_wait_update_done_and_mask(u32 id, struct decon_mode_info *psr,
 		u32 timeout);
 void decon_reg_set_trigger(u32 id, struct decon_mode_info *psr,
 		enum decon_set_trig en);
 int decon_reg_wait_for_update_timeout(u32 id, unsigned long timeout);
 int decon_reg_get_interrupt_and_clear(u32 id, u32 *ext_irq);
+#if defined(CONFIG_SOC_EYXNOS8895)
+void decon_reg_config_data_path_size(u32 id,
+	u32 width, u32 height, u32 overlap_w);
 void decon_reg_set_blender_bg_image_size(u32 id, enum decon_dsi_mode dsi_mode,
 		struct decon_lcd *lcd_info);
+#elif defined(CONFIG_SOC_EXYNOS9810)
 void decon_reg_config_data_path_size(u32 id, u32 width, u32 height,
 		u32 overlap_w, struct decon_dsc *p, struct decon_param *param);
 u32 dsc_get_dual_slice_mode(struct decon_lcd *lcd_info);
 u32 dsc_get_slice_mode_change(struct decon_lcd *lcd_info);
+#endif
 void decon_reg_set_dispif_size(u32 id, u32 width, u32 height);
-void decon_reg_set_mres(u32 id, struct decon_param *p);
+void decon_reg_get_clock_ratio(struct decon_clocks *clks,
+		struct decon_lcd *lcd_info);
 void decon_reg_clear_int_all(u32 id);
 void decon_reg_all_win_shadow_update_req(u32 id);
 void decon_reg_update_req_window(u32 id, u32 win_idx);
@@ -1600,10 +1571,12 @@ int decon_reg_wait_idle_status_timeout(u32 id, unsigned long timeout);
 void decon_reg_set_start_crc(u32 id, u32 en);
 void decon_reg_set_select_crc_bits(u32 id, u32 bit_sel);
 void decon_reg_get_crc_data(u32 id, u32 *w0_data, u32 *w1_data);
+void dpu_sysreg_set_lpmux(void __iomem *sysreg);
 void decon_reg_set_win_enable(u32 id, u32 win_idx, u32 en);
 
 /* tui feature support external to security driver(gud) */
 int decon_tui_protection(bool tui_en);
+int decon_reg_stop_nreset(u32 id, struct decon_mode_info *psr);
 void decon_reg_update_req_global(u32 id);
 
 /* helper functions */
@@ -1613,8 +1586,6 @@ u32 dpu_get_bpp(enum decon_pixel_format fmt);
 int dpu_get_meta_plane_cnt(enum decon_pixel_format format);
 int dpu_get_plane_cnt(enum decon_pixel_format format, bool is_hdr);
 u32 dpu_get_alpha_len(int format);
-void dpu_unify_rect(struct decon_rect *r1, struct decon_rect *r2,
-		struct decon_rect *dst);
 
 void decon_dump(struct decon_device *decon, int dsi_dump);
 void decon_to_psr_info(struct decon_device *decon, struct decon_mode_info *psr);
@@ -1663,25 +1634,29 @@ void decon_set_cursor_unmask(struct decon_device *decon, bool unmask);
 void dpu_cursor_win_update_config(struct decon_device *decon,
 		struct decon_reg_data *regs);
 int decon_set_cursor_win_config(struct decon_device *decon, int x, int y);
+void decon_reg_set_te_qactive_pll_mode(u32 id, u32 en);
 
 int dpu_sysmmu_fault_handler(struct iommu_domain *domain,
 	struct device *dev, unsigned long iova, int flags, void *token);
 
+#ifdef CONFIG_SUPPORT_DSU
+int set_dsu_win_config(struct decon_device *decon,
+	struct decon_win_config *windata, struct decon_reg_data *regs);
+void init_dsu_info(struct decon_device *decon);
+int set_dsu_config(struct decon_device *decon, struct decon_reg_data *regs);
+void decon_reg_set_dsu(u32 id, enum decon_dsi_mode dsi_mode, struct decon_param *p);
+#endif
 /* IOCTL commands */
 #define S3CFB_SET_VSYNC_INT		_IOW('F', 206, __u32)
 #define S3CFB_DECON_SELF_REFRESH	_IOW('F', 207, __u32)
-#define S3CFB_WIN_CONFIG_OLD_ALT		_IOW('F', 209, \
-						struct decon_win_config_data_old_alt)
+#ifdef CONFIG_SUPPORT_DSU
 #define S3CFB_WIN_CONFIG_OLD		_IOW('F', 209, \
 						struct decon_win_config_data_old)
-#define S3CFB_WIN_CONFIG_ALT		_IOW('F', 209, \
-						struct decon_win_config_data_alt)
+#endif
 #define S3CFB_WIN_CONFIG		_IOW('F', 209, \
 						struct decon_win_config_data)
 #define EXYNOS_DISP_INFO		_IOW('F', 260, \
 						struct decon_disp_info)
-#define EXYNOS_DISP_RESTRICTIONS	_IOW('F', 261, \
-						struct dpp_restrictions_info)
 
 #define S3CFB_START_CRC			_IOW('F', 270, u32)
 #define S3CFB_SEL_CRC_BITS		_IOW('F', 271, u32)
@@ -1692,25 +1667,16 @@ int dpu_sysmmu_fault_handler(struct iommu_domain *domain,
 #define EXYNOS_SET_DISPLAYPORT_CONFIG		_IOW('F', 301, \
 						struct exynos_displayport_data)
 
-#define EXYNOS_DPU_DUMP_OLD_ALT		_IOW('F', 302, \
-						struct decon_win_config_data_old_alt)
-#define EXYNOS_DPU_DUMP_OLD		_IOW('F', 302, \
-						struct decon_win_config_data_old)
-#define EXYNOS_DPU_DUMP_ALT		_IOW('F', 302, \
-						struct decon_win_config_data_alt)
 #define EXYNOS_DPU_DUMP		_IOW('F', 302, \
 						struct decon_win_config_data)
 
+#ifdef CONFIG_SUPPORT_DOZE
 #define S3CFB_POWER_MODE		_IOW('F', 223, __u32)
+#endif
 
 /* HDR support */
 #define S3CFB_GET_HDR_CAPABILITIES _IOW('F', 400, struct decon_hdr_capabilities)
 #define S3CFB_GET_HDR_CAPABILITIES_NUM _IOW('F', 401, struct decon_hdr_capabilities_info)
-
-/* Display mode */
-#define EXYNOS_GET_DISPLAY_MODE_NUM	_IOW('F', 700, u32)
-#define EXYNOS_GET_DISPLAY_MODE		_IOW('F', 701, struct decon_display_mode)
-#define EXYNOS_SET_DISPLAY_MODE		_IOW('F', 702, struct decon_display_mode)
 
 /* cursor async */
 #define DECON_WIN_CURSOR_POS		_IOW('F', 222, struct decon_user_window)
@@ -1724,10 +1690,5 @@ int dpu_sysmmu_fault_handler(struct iommu_domain *domain,
 #define V4L2_EVENT_DECON_FRAME_DONE     (V4L2_EVENT_DECON + 2)
 #define V4L2_EVENT_DECON_VSYNC          (V4L2_EVENT_DECON + 3)
 #endif
-
-/* COLOR Mode */
-#define EXYNOS_GET_COLOR_MODE_NUM	_IOW('F', 600, __u32)
-#define EXYNOS_GET_COLOR_MODE		_IOW('F', 601, struct decon_color_mode_info)
-#define EXYNOS_SET_COLOR_MODE		_IOW('F', 602, __u32)
 
 #endif /* ___SAMSUNG_DECON_H__ */

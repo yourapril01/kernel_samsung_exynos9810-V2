@@ -61,7 +61,6 @@ static char *panel_state_names[] = {
 
 static int boot_panel_id;
 int panel_log_level = 6;
-unsigned int fix_green_screen = 0;
 #ifdef CONFIG_SUPPORT_PANEL_SWAP
 static int connect_panel = PANEL_CONNECT;
 #endif
@@ -1475,9 +1474,10 @@ do_exit:
 
 
 #ifdef CONFIG_SUPPORT_DSU
-static int panel_set_mres(struct panel_device *panel, int *mres_idx)
+int panel_set_dsu(struct panel_device *panel, struct dsu_info *dsu)
 {
 	int ret = 0;
+	int xres, yres;
 	int actual_mode;
 	struct panel_state *state;
 	struct decon_lcd *lcd_info;
@@ -1488,36 +1488,58 @@ static int panel_set_mres(struct panel_device *panel, int *mres_idx)
 		ret = -EINVAL;
 		goto do_exit;
 	}
+	if (unlikely(!dsu)) {
+		panel_err("PANEL:ERR:%s:dsu is null\n", __func__);
+		ret = -EINVAL;
+		goto do_exit;
+	}
+
+	panel_info("PANEL:INFO:%s: Mode:%d, Res: %d, %d, %d, %d\n",
+		__func__, dsu->mode, dsu->left, dsu->top,
+		dsu->right, dsu->bottom);
 
 	state = &panel->state;
 	lcd_info = &panel->lcd_info;
+
 	dt_lcd_mres = &lcd_info->dt_lcd_mres;
+
 	if (dt_lcd_mres->mres_en == 0) {
-		panel_err("PANEL:ERR:%s:multi-resolution unsupported!!\n",
+		panel_err("PANEL:ERR:%s:this panel does not support dsu\n",
 			__func__);
 		ret = -EINVAL;
 		goto do_exit;
 	}
 
-	actual_mode = *mres_idx;
+	if (dsu->right > dsu->left)
+		xres = dsu->right - dsu->left;
+	else
+		xres = dsu->left - dsu->right;
+
+	if (dsu->bottom > dsu->top)
+		yres = dsu->bottom - dsu->top;
+	else
+		yres = dsu->top - dsu->bottom;
+
+	panel_info("PANEL:INFO:%s: dsu mode:%d, %d:%d-%d:%d",
+		__func__, dsu->mode, dsu->left, dsu->top,
+		dsu->right, dsu->bottom);
+	panel_info("PANEL:INFO:%s: dsu: xres: %d, yres: %d\n",
+		__func__, xres, yres);
+
+	actual_mode = dsu->mode - DSU_MODE_1;
 	if (actual_mode >= dt_lcd_mres->mres_number) {
-		panel_err("PANEL:ERR:%s:invalid mres idx:%d, number:%d\n",
+		panel_err("PANEL:ERR:%s:Wrong actual mode : %d , number : %d\n",
 			__func__, actual_mode, dt_lcd_mres->mres_number);
 		actual_mode = 0;
 	}
 
-	lcd_info->mres_mode = actual_mode + DSU_MODE_1;
-	lcd_info->xres = dt_lcd_mres->res_info[actual_mode].width;
-	lcd_info->yres = dt_lcd_mres->res_info[actual_mode].height;
+	lcd_info->xres = xres;
+	lcd_info->yres = yres;
+	lcd_info->mres_mode = dsu->mode;
+
 	lcd_info->dsc_enabled = dt_lcd_mres->res_info[actual_mode].dsc_en;
 	lcd_info->dsc_slice_h = dt_lcd_mres->res_info[actual_mode].dsc_height;
 
-	if (lcd_info->dsc_enabled)
-		panel_info("PANEL:INFO:%s: dsu mode:%d, resol:%dx%d, dsc:%s, slice_h:%d\n",
-			__func__, lcd_info->mres_mode, lcd_info->xres, lcd_info->yres,
-			lcd_info->dsc_enabled ? "on" : "off", lcd_info->dsc_slice_h);
-
-	panel->panel_data.props.mres_updated = true;
 	ret = panel_do_seqtbl_by_index(panel, PANEL_DSU_SEQ);
 	if (unlikely(ret < 0))
 		panel_err("PANEL:ERR:%s, failed to write init seqtbl\n", __func__);
@@ -1712,86 +1734,6 @@ static int panel_set_finger_layer(struct panel_device *panel, void *arg)
 	return ret;
 }
 #endif
-
-#ifdef CONFIG_SUPPORT_DOZE
-/* The caller holds panel->io_lock across the complete recovery. */
-static int panel_green_screen_recovery(struct panel_device *panel)
-{
-	struct panel_properties *props = &panel->panel_data.props;
-	struct panel_bl_device *panel_bl = &panel->panel_bl;
-	u32 alpm_mode;
-#ifdef CONFIG_SUPPORT_AOD_BL
-	int aod_brightness;
-#endif
-	int ret, exit_ret;
-
-	if (panel->state.connect_panel != PANEL_CONNECT ||
-			panel->state.cur_state != PANEL_STATE_NORMAL)
-		return 0;
-
-	/* Use the panel's ALPM 2-nit sequence and preserve AOD settings. */
-	mutex_lock(&panel_bl->lock);
-	mutex_lock(&panel->op_lock);
-	alpm_mode = props->alpm_mode;
-	props->alpm_mode = ALPM_LOW_BR;
-#ifdef CONFIG_SUPPORT_AOD_BL
-	aod_brightness =
-		panel_bl->subdev[PANEL_BL_SUBDEV_TYPE_AOD].brightness;
-	panel_bl->subdev[PANEL_BL_SUBDEV_TYPE_AOD].brightness = BRT(0);
-#endif
-	mutex_unlock(&panel->op_lock);
-	mutex_unlock(&panel_bl->lock);
-
-	ret = panel_doze(panel, PANEL_IOC_DOZE);
-	if (ret)
-		panel_err("PANEL:ERR:%s:failed to enter alpm (%d)\n",
-				__func__, ret);
-
-	/* Allow partial ALPM entry to settle before attempting normal mode. */
-	usleep_range(126 * 1000, 126 * 1000 + 10);
-	exit_ret = panel_sleep_out(panel);
-	if (exit_ret)
-		panel_err("PANEL:ERR:%s:failed to exit alpm (%d)\n",
-				__func__, exit_ret);
-
-	mutex_lock(&panel_bl->lock);
-	mutex_lock(&panel->op_lock);
-	props->alpm_mode = alpm_mode;
-#ifdef CONFIG_SUPPORT_AOD_BL
-	panel_bl->subdev[PANEL_BL_SUBDEV_TYPE_AOD].brightness = aod_brightness;
-#endif
-	mutex_unlock(&panel->op_lock);
-	mutex_unlock(&panel_bl->lock);
-
-	return ret ? ret : exit_ret;
-}
-
-static void panel_run_boot_greenfix(struct panel_device *panel)
-{
-	int ret, display_ret;
-
-	if (panel->boot_greenfix_done ||
-			panel->state.init_at != PANEL_INIT_BOOT ||
-			panel->state.connect_panel != PANEL_CONNECT ||
-			panel->state.cur_state != PANEL_STATE_NORMAL ||
-			panel->state.disp_on != PANEL_DISPLAY_ON)
-		return;
-
-	panel->boot_greenfix_done = true;
-	ret = panel_green_screen_recovery(panel);
-	/* Reassert display-on even after a partial recovery failure. */
-	display_ret = panel_display_on(panel);
-	if (!ret)
-		ret = display_ret;
-	if (ret)
-		panel_warn("PANEL:WARN:%s:boot green-screen recovery failed (%d)\n",
-				__func__, ret);
-	else
-		panel_info("PANEL:INFO:%s:boot green-screen recovery applied\n",
-				__func__);
-}
-#endif
-
 static long panel_core_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
 {
 	int ret = 0;
@@ -1820,10 +1762,6 @@ static long panel_core_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg
 	case PANEL_IOC_PANEL_PROBE:
 		panel_info("PANEL:INFO:%s:PANEL_IOC_PANEL_PROBE\n", __func__);
 		ret = panel_probe(panel);
-#ifdef CONFIG_SUPPORT_DOZE
-		if (!ret)
-			panel_run_boot_greenfix(panel);
-#endif
 		break;
 
 	case PANEL_IOC_SLEEP_IN:
@@ -1860,11 +1798,7 @@ static long panel_core_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg
 #ifdef CONFIG_SUPPORT_DSU
 	case PANEL_IOC_SET_DSU:
 		panel_info("PANEL:INFO:%s:PANEL_IOC_SET_DSU\n", __func__);
-#ifdef CONFIG_EXYNOS_MULTIRESOLUTION
-		ret = panel_set_mres(panel, arg);
-#else
 		ret = panel_set_dsu(panel, arg);
-#endif
 		break;
 #endif
 	case PANEL_IOC_DISP_ON:
@@ -1884,10 +1818,6 @@ static long panel_core_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg
 		if (panel->state.disp_on == PANEL_DISPLAY_OFF) {
 			panel_info("PANEL:INFO:%s:FRAME_DONE (panel_state:%s, display on)\n",
 					__func__, panel_state_names[panel->state.cur_state]);
-#ifdef CONFIG_SUPPORT_DOZE
-			if (READ_ONCE(fix_green_screen))
-				panel_green_screen_recovery(panel);
-#endif
 			ret = panel_display_on(panel);
 		}
 		copr_update_start(&panel->copr, 3);

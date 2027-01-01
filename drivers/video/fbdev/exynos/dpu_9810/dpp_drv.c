@@ -63,11 +63,11 @@ static void dpp_dump_regs(struct dpp_device *dpp)
 
 	print_hex_dump(KERN_INFO, "", DUMP_PREFIX_ADDRESS, 32, 4,
 			dpp->res.regs, 0x4C, false);
-	if (test_bit(DPP_ATTR_AFBC, &dpp->attr)) {
+	if (dpp->id == IDMA_VGF0 || dpp->id == IDMA_VGF1) {
 		print_hex_dump(KERN_INFO, "", DUMP_PREFIX_ADDRESS, 32, 4,
 				dpp->res.regs + 0x5B0, 0x10, false);
 	}
-	if (test_bit(DPP_ATTR_ROT, &dpp->attr)) {
+	if (dpp->id == IDMA_VGF1) {
 		print_hex_dump(KERN_INFO, "", DUMP_PREFIX_ADDRESS, 32, 4,
 			dpp->res.regs + 0x600, 0x1E0, false);
 	}
@@ -75,7 +75,7 @@ static void dpp_dump_regs(struct dpp_device *dpp)
 			dpp->res.regs + 0xA54, 0x4, false);
 	print_hex_dump(KERN_INFO, "", DUMP_PREFIX_ADDRESS, 32, 4,
 			dpp->res.regs + 0xB00, 0x4C, false);
-	if (test_bit(DPP_ATTR_AFBC, &dpp->attr)) {
+	if (dpp->id == IDMA_VGF0 || dpp->id == IDMA_VGF1) {
 		print_hex_dump(KERN_INFO, "", DUMP_PREFIX_ADDRESS, 32, 4,
 				dpp->res.regs + 0xBB0, 0x10, false);
 	}
@@ -237,14 +237,6 @@ static void dpp_dump_debug_regs(int id)
 	__dpp_dump_ch_data(id, REG_AREA_DPP, sel, cnt);
 }
 
-static u32 default_fmt[DEFAULT_FMT_CNT] = {
-	DECON_PIXEL_FORMAT_ARGB_8888, DECON_PIXEL_FORMAT_ABGR_8888,
-	DECON_PIXEL_FORMAT_RGBA_8888, DECON_PIXEL_FORMAT_BGRA_8888,
-	DECON_PIXEL_FORMAT_XRGB_8888, DECON_PIXEL_FORMAT_XBGR_8888,
-	DECON_PIXEL_FORMAT_RGBX_8888, DECON_PIXEL_FORMAT_BGRX_8888,
-	DECON_PIXEL_FORMAT_RGB_565
-};
-
 void dpp_dump(struct dpp_device *dpp)
 {
 	int acquired = console_trylock();
@@ -275,38 +267,10 @@ void dpp_op_timer_handler(unsigned long arg)
 	dpp_info("DPP[%d] irq hasn't been occured", dpp->id);
 }
 
-static int dpp_wb_wait_for_framedone(struct dpp_device *dpp)
-{
-	int ret;
-	int done_cnt;
-
-	if (!test_bit(DPP_ATTR_ODMA, &dpp->attr)) {
-		dpp_err("waiting for dpp's framedone is only for writeback\n");
-		return -EINVAL;
-	}
-
-	if (dpp->state == DPP_STATE_OFF) {
-		dpp_err("dpp%d power is off state(%d)\n", dpp->id, dpp->state);
-		return -EPERM;
-	}
-
-	done_cnt = dpp->d.done_count;
-	/* TODO: dma framedone should be wait */
-	ret = wait_event_interruptible_timeout(dpp->framedone_wq,
-			(done_cnt != dpp->d.done_count), msecs_to_jiffies(17));
-	if (ret == 0) {
-		dpp_err("timeout of dpp%d framedone\n", dpp->id);
-		return -ETIMEDOUT;
-	}
-
-	return 0;
-}
-
 static void dpp_get_params(struct dpp_device *dpp, struct dpp_params_info *p)
 {
 	u64 src_w, src_h, dst_w, dst_h;
 	struct decon_win_config *config = dpp->config;
-	struct dpp_restriction *res = &dpp->restriction;
 
 	memcpy(&p->src, &config->src, sizeof(struct decon_frame));
 	memcpy(&p->dst, &config->dst, sizeof(struct decon_frame));
@@ -367,7 +331,7 @@ static void dpp_get_params(struct dpp_device *dpp, struct dpp_params_info *p)
 
 	if ((config->dpp_parm.rot != DPP_ROT_NORMAL) || (p->is_scale) ||
 		(p->format >= DECON_PIXEL_FORMAT_NV16) ||
-		(p->block.w < res->blk_w.min) || (p->block.h < res->blk_h.min))
+		(p->block.w < BLK_WIDTH_MIN) || (p->block.h < BLK_HEIGHT_MIN))
 		p->is_block = false;
 	else
 		p->is_block = true;
@@ -380,7 +344,7 @@ static int dpp_check_size(struct dpp_device *dpp, struct dpp_img_format *vi)
 	struct decon_frame *dst = &config->dst;
 	struct dpp_size_constraints vc;
 
-	dpp_constraints_params(&vc, vi, &dpp->restriction);
+	dpp_constraints_params(&vc, vi);
 
 	if ((!check_align(src->x, src->y, vc.src_mul_x, vc.src_mul_y)) ||
 	   (!check_align(src->f_w, src->f_h, vc.src_mul_w, vc.src_mul_h)) ||
@@ -524,13 +488,13 @@ static int dpp_check_addr(struct dpp_device *dpp, struct dpp_params_info *p)
 
 static int dpp_check_format(struct dpp_device *dpp, struct dpp_params_info *p)
 {
-	if (!test_bit(DPP_ATTR_ROT, &dpp->attr) && (p->rot > DPP_ROT_180)) {
+	if ((dpp->id != IDMA_VGF1) && (p->rot > DPP_ROT_180)) {
 		dpp_err("Not support rotation in DPP%d - VGRF only!\n",
 				p->rot);
 		return -EINVAL;
 	}
 
-	if (!test_bit(DPP_ATTR_HDR, &dpp->attr) && (p->hdr > DPP_HDR_OFF)) {
+	if ((dpp->id != IDMA_VGF1) && (p->hdr > DPP_HDR_OFF)) {
 		dpp_err("Not support hdr in DPP%d - VGRF only!\n",
 				dpp->id);
 		return -EINVAL;
@@ -542,22 +506,24 @@ static int dpp_check_format(struct dpp_device *dpp, struct dpp_params_info *p)
 		return -EINVAL;
 	}
 
-	if (!test_bit(DPP_ATTR_CSC, &dpp->attr) &&
+	if ((dpp->id == IDMA_G0 || dpp->id == IDMA_G1) &&
 			(p->format >= DECON_PIXEL_FORMAT_NV16)) {
 		dpp_err("Not support YUV format(%d) in DPP%d - VG & VGF only!\n",
 			p->format, dpp->id);
 		return -EINVAL;
 	}
 
-	if (!test_bit(DPP_ATTR_AFBC, &dpp->attr) && p->is_comp) {
-		dpp_err("Not support AFBC decoding in DPP%d - VGF only!\n",
-			dpp->id);
-		return -EINVAL;
-	}
+	if (dpp->id != IDMA_VGF0 && dpp->id != IDMA_VGF1) {
+		if (p->is_comp) {
+			dpp_err("Not support AFBC decoding in DPP%d - VGF only!\n",
+				dpp->id);
+			return -EINVAL;
+		}
 
-	if (!test_bit(DPP_ATTR_SCALE, &dpp->attr) && p->is_scale) {
-		dpp_err("Not support SCALING in DPP%d - VGF only!\n", dpp->id);
-		return -EINVAL;
+		if (p->is_scale) {
+			dpp_err("Not support SCALING in DPP%d - VGF only!\n", dpp->id);
+			return -EINVAL;
+		}
 	}
 
 	switch (p->format) {
@@ -695,11 +661,10 @@ static int dpp_set_config(struct dpp_device *dpp)
 
 	if (dpp->state == DPP_STATE_OFF) {
 		dpp_dbg("dpp%d is started\n", dpp->id);
-		dpp_reg_init(dpp->id, dpp->attr);
+		dpp_reg_init(dpp->id);
 
 		enable_irq(dpp->res.dma_irq);
-		if (test_bit(DPP_ATTR_IDMA, &dpp->attr))
-			enable_irq(dpp->res.irq);
+		enable_irq(dpp->res.irq);
 
 		/* DMA_debug registers enable */
 		/*
@@ -709,7 +674,7 @@ static int dpp_set_config(struct dpp_device *dpp)
 	}
 
 	/* set all parameters to dpp hw */
-	dpp_reg_configure_params(dpp->id, &params, dpp->attr);
+	dpp_reg_configure_params(dpp->id, &params);
 
 	dpp->d.op_timer.expires = (jiffies + 1 * HZ);
 	mod_timer(&dpp->d.op_timer, dpp->d.op_timer.expires);
@@ -726,24 +691,10 @@ static int dpp_set_config(struct dpp_device *dpp)
 	dpp_dbg("dpp%d configuration\n", dpp->id);
 
 	dpp->state = DPP_STATE_ON;
-	/* to prevent irq storm, irq enable is moved here */
-	dpp_reg_irq_enable(dpp->id);
 err:
 	mutex_unlock(&dpp->lock);
 	return ret;
 }
-
-void dpp_release_rpm_hold(u32 id)
-{
-	struct dpp_device *dpp = get_dpp_drvdata(id);
-
-	if (true == dpp->hold_rpm_on_boot) {
-		pm_runtime_put_sync(dpp->dev);
-		dpp->hold_rpm_on_boot = false;
-		dpp_info("released dpp,hold-rpm-on-boot\n");
-	}
-}
-EXPORT_SYMBOL(dpp_release_rpm_hold);
 
 static int dpp_stop(struct dpp_device *dpp, bool reset)
 {
@@ -759,11 +710,10 @@ static int dpp_stop(struct dpp_device *dpp, bool reset)
 	DPU_EVENT_LOG(DPU_EVT_DPP_STOP, &dpp->sd, ktime_set(0, 0));
 
 	disable_irq(dpp->res.dma_irq);
-	if (test_bit(DPP_ATTR_IDMA, &dpp->attr))
-		disable_irq(dpp->res.irq);
+	disable_irq(dpp->res.irq);
 
 	del_timer(&dpp->d.op_timer);
-	dpp_reg_deinit(dpp->id, reset, dpp->attr);
+	dpp_reg_deinit(dpp->id, reset);
 
 	dpp_dbg("dpp%d is stopped\n", dpp->id);
 
@@ -782,14 +732,9 @@ static int dpp_s_stream(struct v4l2_subdev *sd, int enable)
 static long dpp_subdev_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
 {
 	struct dpp_device *dpp = v4l2_get_subdevdata(sd);
-	bool reset;
+	bool reset = (bool)arg;
 	unsigned long val;
 	int ret = 0;
-
-	if (arg == NULL)
-		return -1;
-	else
-		reset = (bool)arg;
 
 	switch (cmd) {
 	case DPP_WIN_CONFIG:
@@ -809,14 +754,10 @@ static long dpp_subdev_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg
 		dpp_dump(dpp);
 		break;
 
-	case DPP_WB_WAIT_FOR_FRAMEDONE:
-		ret = dpp_wb_wait_for_framedone(dpp);
-		break;
-
 	case DPP_WAIT_IDLE:
 		val = (unsigned long)arg;
 		if (dpp->state == DPP_STATE_ON)
-			dpp_reg_wait_idle_status(dpp->id, val, dpp->attr);
+			dpp_reg_wait_idle_status(dpp->id, val);
 		break;
 
 	case DPP_SET_RECOVERY_NUM:
@@ -827,19 +768,6 @@ static long dpp_subdev_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg
 	case DPP_GET_RECOVERY_CNT:
 		if (arg)
 			*((int *)arg) = dpp->d.recovery_cnt;
-		break;
-
-	case DPP_GET_RESTRICTION:
-		if (!arg) {
-			dpp_err("failed to get dpp restriction\n");
-			ret = -EINVAL;
-			break;
-		}
-		memcpy(&(((struct dpp_ch_restriction *)arg)->restriction),
-				&dpp->restriction,
-				sizeof(struct dpp_restriction));
-		((struct dpp_ch_restriction *)arg)->id = dpp->id;
-		((struct dpp_ch_restriction *)arg)->attr = dpp->attr;
 		break;
 
 	default:
@@ -922,19 +850,14 @@ static irqreturn_t dma_irq_handler(int irq, void *priv)
 	if (dpp->state == DPP_STATE_OFF)
 		goto irq_end;
 
-	irqs = dma_reg_get_irq_status(dpp->id, dpp->attr);
+	irqs = dma_reg_get_irq_status(dpp->id);
 	/* CFG_ERR_STATE SFR is cleared when clearing pending bits */
-	if (test_bit(DPP_ATTR_ODMA, &dpp->attr)) {
-		reg_id = ODMA_CFG_ERR_STATE;
-		irq_pend = ODMA_CONFIG_ERROR;
-	} else {
-		reg_id = IDMA_CFG_ERR_STATE;
-		irq_pend = IDMA_CONFIG_ERROR;
-	}
+	reg_id = IDMA_CFG_ERR_STATE;
+	irq_pend = IDMA_CONFIG_ERROR;
 
 	if (irqs & irq_pend)
 		cfg_err = dma_read(dpp->id, reg_id);
-	dma_reg_clear_irq(dpp->id, irqs, dpp->attr);
+	dma_reg_clear_irq(dpp->id, irqs);
 
 	if (irqs & IDMA_RECOVERY_START_IRQ) {
 		DPU_EVENT_LOG(DPU_EVT_DMA_RECOVERY, &dpp->sd,
@@ -973,75 +896,23 @@ static irqreturn_t dma_irq_handler(int irq, void *priv)
 					dpp->id, irqs);
 			dpp_err("CFG_ERR_STATE = (0x%x)\n", cfg_err);
 			/* TODO: add to read config error information */
-			dpp_dump(dpp);
-			goto irq_end;
-		}
-
-		if ((irqs & ODMA_WRITE_SLAVE_ERROR) ||
-			       (irqs & ODMA_STATUS_DEADLOCK_IRQ)) {
-			dpp_err("dma%d error irq occur(0x%x)\n", dpp->id, irqs);
-			dpp_dump(dpp);
-			goto irq_end;
-		}
-
-		if (irqs & ODMA_STATUS_FRAMEDONE_IRQ) {
-			dpp->d.done_count++;
-			wake_up_interruptible_all(&dpp->framedone_wq);
-			DPU_EVENT_LOG(DPU_EVT_DPP_FRAMEDONE, &dpp->sd,
-					ktime_set(0, 0));
-			goto irq_end;
-		}
-	} else {
-		if (irqs & IDMA_RECOVERY_START_IRQ) {
-			DPU_EVENT_LOG(DPU_EVT_DMA_RECOVERY, &dpp->sd,
-					ktime_set(0, 0));
-			val = (u32)dpp->config->dpp_parm.comp_src;
-			dpp->d.recovery_cnt++;
-			dpp_info("dma%d recovery start(0x%x).. [src=%s], cnt[%d %d]\n",
-					dpp->id, irqs,
-					val == DPP_COMP_SRC_G2D ? "G2D" : "GPU",
-					get_dpp_drvdata(IDMA_VGF0)->d.recovery_cnt,
-					get_dpp_drvdata(IDMA_VGF1)->d.recovery_cnt);
-			goto irq_end;
-		}
-
-		if ((irqs & IDMA_AFBC_TIMEOUT_IRQ) ||
-				(irqs & IDMA_READ_SLAVE_ERROR) ||
-				(irqs & IDMA_STATUS_DEADLOCK_IRQ)) {
-			dpp_err("dma%d error irq occur(0x%x)\n", dpp->id, irqs);
-			dpp_dump(dpp);
-			goto irq_end;
-		}
-
-		if (irqs & IDMA_CONFIG_ERROR) {
-			val = IDMA_CFG_ERR_IMG_HEIGHT
-				| IDMA_CFG_ERR_IMG_HEIGHT_ROTATION;
-			if (cfg_err & val)
-				dpp_err("dma%d config: img_height(0x%x)\n",
-						dpp->id, irqs);
-			else {
-				dpp_err("dma%d config error occur(0x%x)\n",
-						dpp->id, irqs);
-				dpp_err("CFG_ERR_STATE = (0x%x)\n", cfg_err);
-				/* TODO: add to read config error information */
-				/*
-				 * Disabled because this can cause slow update
-				 * if conditions happen very often
-				 *	dpp_dump(dpp);
-				 */
-			}
-			goto irq_end;
-		}
-
-		if (irqs & IDMA_STATUS_FRAMEDONE_IRQ) {
 			/*
-			 * TODO: Normally, DMA framedone occurs before
-			 * DPP framedone. But DMA framedone can occur in case
-			 * of AFBC crop mode
+			 * Disabled because this can cause slow update
+			 * if conditions happen very often
+			 *	dpp_dump(dpp);
 			 */
-			DPU_EVENT_LOG(DPU_EVT_DMA_FRAMEDONE, &dpp->sd, ktime_set(0, 0));
-			goto irq_end;
 		}
+		goto irq_end;
+	}
+
+	if (irqs & IDMA_STATUS_FRAMEDONE_IRQ) {
+		/*
+		 * TODO: Normally, DMA framedone occurs before
+		 * DPP framedone. But DMA framedone can occur in case
+		 * of AFBC crop mode
+		 */
+		DPU_EVENT_LOG(DPU_EVT_DMA_FRAMEDONE, &dpp->sd, ktime_set(0, 0));
+		goto irq_end;
 	}
 
 irq_end:
@@ -1054,188 +925,12 @@ static int dpp_get_clocks(struct dpp_device *dpp)
 	return 0;
 }
 
-static void dpp_parse_restriction(struct dpp_device *dpp, struct device_node *n)
-{
-	u32 range[3] = {0, };
-	u32 align[2] = {0, };
-
-	dpp_info("dpp restriction\n");
-	of_property_read_u32_array(n, "src_f_w", range, 3);
-	dpp->restriction.src_f_w.min = range[0];
-	dpp->restriction.src_f_w.max = range[1];
-	dpp->restriction.src_f_w.align = range[2];
-
-	of_property_read_u32_array(n, "src_f_h", range, 3);
-	dpp->restriction.src_f_h.min = range[0];
-	dpp->restriction.src_f_h.max = range[1];
-	dpp->restriction.src_f_h.align = range[2];
-
-	of_property_read_u32_array(n, "src_w", range, 3);
-	dpp->restriction.src_w.min = range[0];
-	dpp->restriction.src_w.max = range[1];
-	dpp->restriction.src_w.align = range[2];
-
-	of_property_read_u32_array(n, "src_h", range, 3);
-	dpp->restriction.src_h.min = range[0];
-	dpp->restriction.src_h.max = range[1];
-	dpp->restriction.src_h.align = range[2];
-
-	of_property_read_u32_array(n, "src_xy_align", align, 2);
-	dpp->restriction.src_x_align = align[0];
-	dpp->restriction.src_y_align = align[1];
-
-	of_property_read_u32_array(n, "dst_f_w", range, 3);
-	dpp->restriction.dst_f_w.min = range[0];
-	dpp->restriction.dst_f_w.max = range[1];
-	dpp->restriction.dst_f_w.align = range[2];
-
-	of_property_read_u32_array(n, "dst_f_h", range, 3);
-	dpp->restriction.dst_f_h.min = range[0];
-	dpp->restriction.dst_f_h.max = range[1];
-	dpp->restriction.dst_f_h.align = range[2];
-
-	of_property_read_u32_array(n, "dst_w", range, 3);
-	dpp->restriction.dst_w.min = range[0];
-	dpp->restriction.dst_w.max = range[1];
-	dpp->restriction.dst_w.align = range[2];
-
-	of_property_read_u32_array(n, "dst_h", range, 3);
-	dpp->restriction.dst_h.min = range[0];
-	dpp->restriction.dst_h.max = range[1];
-	dpp->restriction.dst_h.align = range[2];
-
-	of_property_read_u32_array(n, "dst_xy_align", align, 2);
-	dpp->restriction.dst_x_align = align[0];
-	dpp->restriction.dst_y_align = align[1];
-
-	of_property_read_u32_array(n, "blk_w", range, 3);
-	dpp->restriction.blk_w.min = range[0];
-	dpp->restriction.blk_w.max = range[1];
-	dpp->restriction.blk_w.align = range[2];
-
-	of_property_read_u32_array(n, "blk_h", range, 3);
-	dpp->restriction.blk_h.min = range[0];
-	dpp->restriction.blk_h.max = range[1];
-	dpp->restriction.blk_h.align = range[2];
-
-	of_property_read_u32_array(n, "blk_xy_align", align, 2);
-	dpp->restriction.blk_x_align = align[0];
-	dpp->restriction.blk_y_align = align[1];
-
-	if (of_property_read_u32(n, "src_h_rot_max",
-				&dpp->restriction.src_h_rot_max))
-		dpp->restriction.src_h_rot_max = dpp->restriction.src_h.max;
-}
-
-static void dpp_print_restriction(struct dpp_device *dpp)
-{
-	struct dpp_restriction *res = &dpp->restriction;
-
-	dpp_info("src_f_w[%d %d %d] src_f_h[%d %d %d]\n",
-			res->src_f_w.min, res->src_f_w.max, res->src_f_w.align,
-			res->src_f_h.min, res->src_f_h.max, res->src_f_h.align);
-	dpp_info("src_w[%d %d %d] src_h[%d %d %d] src_x_y_align[%d %d]\n",
-			res->src_w.min, res->src_w.max, res->src_w.align,
-			res->src_h.min, res->src_h.max, res->src_h.align,
-			res->src_x_align, res->src_y_align);
-
-	dpp_info("dst_f_w[%d %d %d] dst_f_h[%d %d %d]\n",
-			res->dst_f_w.min, res->dst_f_w.max, res->dst_f_w.align,
-			res->dst_f_h.min, res->dst_f_h.max, res->dst_f_h.align);
-	dpp_info("dst_w[%d %d %d] dst_h[%d %d %d] dst_x_y_align[%d %d]\n",
-			res->dst_w.min, res->dst_w.max, res->dst_w.align,
-			res->dst_h.min, res->dst_h.max, res->dst_h.align,
-			res->dst_x_align, res->dst_y_align);
-
-	dpp_info("blk_w[%d %d %d] blk_h[%d %d %d] blk_x_y_align[%d %d]\n",
-			res->blk_w.min, res->blk_w.max, res->blk_w.align,
-			res->blk_h.min, res->blk_h.max, res->blk_h.align,
-			res->blk_x_align, res->blk_y_align);
-
-	dpp_info("src_h_rot_max[%d]\n", res->src_h_rot_max);
-}
-
 static void dpp_parse_dt(struct dpp_device *dpp, struct device *dev)
 {
-	struct device_node *node = dev->of_node;
-	struct dpp_device *dpp0 = get_dpp_drvdata(0);
-	struct dpp_restriction *res = &dpp->restriction;
-	int i;
-	char format_list[128] = {0, };
-	int len = 0, ret;
-
-	dpp->id = of_alias_get_id(node, "dpp");
+	dpp->id = of_alias_get_id(dev->of_node, "dpp");
 	dpp_info("dpp(%d) probe start..\n", dpp->id);
-	of_property_read_u32(node, "attr", (u32 *)&dpp->attr);
-	dpp_info("attributes = 0x%lx\n", dpp->attr);
-
-#if CONFIG_EXYNOS_EVEREST_DEBUG
-	switch (dpp->id) {
-	case IDMA_G0:
-		dpp_info("IDMA type is IDMA_G0");
-		break;
-	case IDMA_G1:
-		dpp_info("IDMA type is IDMA_G1");
-		break;
-	case IDMA_VG0:
-		dpp_info("IDMA type is IDMA_VG0");
-		break;
-	case IDMA_VG1:
-		dpp_info("IDMA type is IDMA_VG1");
-		break;
-	case IDMA_VGF0:
-		dpp_info("IDMA type is IDMA_VGF0");
-		break;
-	case IDMA_VGF1:
-		dpp_info("IDMA type is IDMA_VGF1");
-		break;
-	case ODMA_WB:
-		dpp_info("IDMA type is ODMA_WB");
-		break;
-	default:
-		dpp_info("Unknown IDMA type");
-		break;
-	}
-#endif
-
-	if (dpp->id == IDMA_G0) {
-		dpp_parse_restriction(dpp, node);
-		dpp_print_restriction(dpp);
-	} else {
-		memcpy(&dpp->restriction, &dpp0->restriction,
-				sizeof(struct dpp_restriction));
-		dpp_print_restriction(dpp);
-	}
-
-	of_property_read_u32(node, "scale_down", (u32 *)&res->scale_down);
-	of_property_read_u32(node, "scale_up", (u32 *)&res->scale_up);
-	dpp_info("max scale up(%dx), down(1/%dx) ratio\n", res->scale_up,
-			res->scale_down);
-
-	memcpy(res->format, default_fmt, sizeof(u32) * DEFAULT_FMT_CNT);
-	of_property_read_u32(node, "fmt_cnt", (u32 *)&res->format_cnt);
-	of_property_read_u32_array(node, "fmt", &res->format[DEFAULT_FMT_CNT],
-			res->format_cnt);
-	res->format_cnt += DEFAULT_FMT_CNT;
-	dpp_info("supported format count = %d\n", dpp->restriction.format_cnt);
-
-	for (i = 0; i < dpp->restriction.format_cnt; ++i) {
-		ret = snprintf(format_list + len, sizeof(format_list) - len,
-				"%d ", dpp->restriction.format[i]);
-		len += ret;
-	}
-	format_list[len] = '\0';
-	dpp_info("supported format list : %s\n", format_list);
 
 	dpp->dev = dev;
-
-	if ((dpp->id == IDMA_G0) &&
-		(of_property_read_bool(dev->of_node, "dpp,hold-rpm-on-boot"))) {
-		dpp->hold_rpm_on_boot = true;
-		dpp_info("dpp,hold-rpm-on-boot\n");
-	} else {
-		dpp->hold_rpm_on_boot = false;
-	}
 }
 
 static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pdev)
@@ -1304,23 +999,21 @@ static int dpp_init_resources(struct dpp_device *dpp, struct platform_device *pd
 	}
 	disable_irq(dpp->res.dma_irq);
 
-	if (test_bit(DPP_ATTR_IDMA, &dpp->attr)) {
-		res = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
-		if (!res) {
-			dpp_err("failed to get dpp irq resource\n");
-			return -ENOENT;
-		}
-		dpp_info("dpp irq no = %lld\n", res->start);
-
-		dpp->res.irq = res->start;
-		ret = devm_request_irq(dpp->dev, res->start, dpp_irq_handler,
-				IRQF_PERF_CRITICAL, pdev->name, dpp);
-		if (ret) {
-			dpp_err("failed to install DPP irq\n");
-			return -EINVAL;
-		}
-		disable_irq(dpp->res.irq);
+	res = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
+	if (!res) {
+		dpp_err("failed to get dpp irq resource\n");
+		return -ENOENT;
 	}
+	dpp_info("dpp irq no = %lld\n", res->start);
+
+	dpp->res.irq = res->start;
+	ret = devm_request_irq(dpp->dev, res->start, dpp_irq_handler,
+			IRQF_PERF_CRITICAL, pdev->name, dpp);
+	if (ret) {
+		dpp_err("failed to install DPP irq\n");
+		return -EINVAL;
+	}
+	disable_irq(dpp->res.irq);
 
 	return 0;
 }
@@ -1347,7 +1040,6 @@ static int dpp_probe(struct platform_device *pdev)
 	spin_lock_init(&dpp->slock);
 	spin_lock_init(&dpp->dma_slock);
 	mutex_init(&dpp->lock);
-	init_waitqueue_head(&dpp->framedone_wq);
 
 	ret = dpp_init_resources(dpp, pdev);
 	if (ret)
@@ -1358,8 +1050,6 @@ static int dpp_probe(struct platform_device *pdev)
 	setup_timer(&dpp->d.op_timer, dpp_op_timer_handler, (unsigned long)dpp);
 
 	pm_runtime_enable(dev);
-	if (dpp->hold_rpm_on_boot == true)
-		pm_runtime_get_sync(dev);
 
 	dpp->state = DPP_STATE_OFF;
 	dpp_info("dpp%d is probed successfully\n", dpp->id);
@@ -1406,7 +1096,11 @@ static int dpp_runtime_resume(struct device *dev)
 }
 
 static const struct of_device_id dpp_of_match[] = {
+#if defined(CONFIG_SOC_EXYNOS9810)
 	{ .compatible = "samsung,exynos9-dpp" },
+#else
+	{ .compatible = "samsung,exynos8-dpp" },
+#endif
 	{},
 };
 MODULE_DEVICE_TABLE(of, dpp_of_match);
@@ -1433,7 +1127,7 @@ static int dpp_register(void)
 	return platform_driver_register(&dpp_driver);
 }
 
-device_initcall(dpp_register);
+device_initcall_sync(dpp_register);
 
 MODULE_AUTHOR("Jaehoe Yang <jaehoe.yang@samsung.com>");
 MODULE_AUTHOR("Minho Kim <m8891.kim@samsung.com>");

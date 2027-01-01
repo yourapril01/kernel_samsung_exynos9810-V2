@@ -27,138 +27,6 @@
 #define DPP_SC_RATIO_4_8	((1 << 20) * 8 / 4)
 #define DPP_SC_RATIO_3_8	((1 << 20) * 8 / 3)
 
-/* DPU_WB_MUX */
-
-/* dpp_reg_get_op_status() function will be used */
-u32 wb_reg_get_op_status(u32 id)
-{
-	u32 val;
-
-	val = dpp_read(id, DPU_WB_ENABLE);
-	if (val & WB_OP_STATUS)
-		return OP_STATUS_BUSY;
-
-	return OP_STATUS_IDLE;
-}
-
-int wb_reg_set_sw_reset(u32 id)
-{
-	u32 cfg = 0;
-	unsigned long cnt = 100000;
-
-	dpp_write_mask(id, DPU_WB_ENABLE, ~0, WB_SRSET);
-
-	do {
-		cfg = dpp_read(id, DPU_WB_ENABLE);
-		if (!(cfg & (WB_SRSET)))
-			return 0;
-		udelay(10);
-	} while (--cnt);
-
-	dpp_err("[wb] timeout sw-reset\n");
-
-	return -EBUSY;
-}
-
-void wb_reg_set_clock_gate_en_all(u32 id, u32 en)
-{
-	u32 val = en ? ~0 : 0;
-	dpp_write_mask(id, DPU_WB_ENABLE, val, WB_ALL_CLOCK_GATE_EN_MASK);
-}
-
-void wb_reg_set_sfr_update_force(u32 id)
-{
-	dpp_write_mask(id, DPU_WB_ENABLE, ~0, WB_SFR_UPDATE_FORCE);
-}
-
-/* Setting value : 0=Qch-enable, 1=Qch-disable */
-void wb_reg_set_qch(u32 id, u32 en)
-{
-	u32 val = en ? 0 : ~0;
-	dpp_write_mask(id, DPU_WB_ENABLE, val, WB_QCHANNEL_EN);
-}
-
-/* rgb_type : {601, 709} x {narrow, wide} */
-void wb_reg_set_rgb_type(u32 id, u32 rgb_type)
-{
-	u32 val, mask;
-
-	val = WB_RGB_TYPE(rgb_type);
-	mask = WB_RGB_TYPE_MASK;
-	dpp_write_mask(id, DPU_WB_OUT_CON0, val, mask);
-}
-
-void wb_reg_set_csc_r2y_en(u32 id, u32 en)
-{
-	u32 val = en ? ~0 : 0;
-	dpp_write_mask(id, DPU_WB_OUT_CON0, val, WB_CSC_R2Y_MASK);
-}
-
-void wb_reg_set_out_frame_alpha(u32 id, u32 alpha)
-{
-	u32 val, mask;
-
-	val = WB_OUT_FRAME_ALPHA(alpha);
-	mask = WB_OUT_FRAME_ALPHA_MASK;
-	dpp_write_mask(id, DPU_WB_OUT_CON1, val, mask);
-}
-
-void wb_reg_set_uv_offset(u32 id, u32 off_x, u32 off_y)
-{
-	u32 val, mask;
-
-	val = WB_UV_OFFSET_Y(off_y) | WB_UV_OFFSET_X(off_x);
-	mask = WB_UV_OFFSET_Y_MASK | WB_UV_OFFSET_X_MASK;
-	dpp_write_mask(id, DPU_WB_OUT_CON1, val, mask);
-}
-
-void wb_reg_set_dst_size(u32 id, u32 w, u32 h)
-{
-	u32 val;
-	val = (WB_DST_HEIGHT(h) | WB_DST_WIDTH(w));
-	dpp_write(id, DPU_WB_DST_SIZE, val);
-}
-
-void wb_reg_set_usb_tv_wb_size(u32 id, u32 byte_cnt)
-{
-	u32 val, mask;
-
-	val = WB_FRAME_BYTE_CNT(byte_cnt);
-	mask = WB_FRAME_BYTE_CNT_MASK;
-	dpp_write_mask(id, DPU_WB_USB_TV_WB_SIZE, val, mask);
-}
-
-void wb_reg_set_usb_tv_wb_en(u32 id, u32 en)
-{
-	u32 val, mask;
-
-	val = WB_USB_WB_EN(en);
-	mask = WB_USB_WB_EN_MASK;
-	dpp_write_mask(id, DPU_WB_USB_TV_WB_CON, val, mask);
-}
-
-/*
-* [opt]
-* 0= 543210, 1= 345012, 2= 210543, 3= 012345
-*/
-void wb_reg_set_usb_tv_wb_swap(u32 id, u32 opt)
-{
-	u32 val, mask;
-
-	val = WB_SWAP_OPTION(opt);
-	mask = WB_SWAP_OPTION_MASK;
-	dpp_write_mask(id, DPU_WB_USB_TV_WB_CON, val, mask);
-}
-
-void wb_reg_set_dynamic_gating_en_all(u32 id, u32 en)
-{
-	u32 val, mask;
-
-	val = en ? ~0 : 0;
-	mask = WB_DG_EN_ALL;
-	dpp_write_mask(id, DPU_WB_DYNAMIC_GATING_EN, val, mask);
-}
-
 /*
  * DPU_DMA APIs
  *
@@ -256,18 +124,11 @@ int dma_reg_wait_op_status(u32 id)
 	return -EBUSY;
 }
 
-u32 dma_reg_get_op_status(u32 id, unsigned long attr)
+u32 dma_reg_get_op_status(u32 id)
 {
 	u32 val;
 
-	/**
-	 * IDMA_OP_STATUS was commonly used at ODMA_WB
-	 *   because bit-field is same with ODMA_OP_STATUS
-	 */
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		val = dma_read(id, ODMA_ENABLE);
-	else
-		val = dma_read(id, IDMA_ENABLE);
+	val = dma_read(id, IDMA_ENABLE);
 	if (val & IDMA_OP_STATUS)
 		return OP_STATUS_BUSY;
 
@@ -309,35 +170,25 @@ void dma_reg_set_sfr_update_force(u32 id)
 	dma_write_mask(id, IDMA_ENABLE, ~0, IDMA_SFR_UPDATE_FORCE);
 }
 
-u32 dma_reg_get_irq_status(u32 id, unsigned long attr)
+u32 dma_reg_get_irq_status(u32 id)
 {
 	u32 val, mask;
 
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		val = dma_read(id, ODMA_IRQ);
-		mask = ODMA_ALL_IRQ_CLEAR;
-	} else {
-		val = dma_read(id, IDMA_IRQ);
-		mask = IDMA_ALL_IRQ_CLEAR;
-	}
+	val = dma_read(id, IDMA_IRQ);
+	mask = IDMA_ALL_IRQ_CLEAR;
 
 	return val & mask;
 }
 
-void dma_reg_clear_irq(u32 id, u32 irq, unsigned long attr)
+void dma_reg_clear_irq(u32 id, u32 irq)
 {
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write_mask(id, ODMA_IRQ, ~0, irq);
-	else
-		dma_write_mask(id, IDMA_IRQ, ~0, irq);
+	dma_write_mask(id, IDMA_IRQ, ~0, irq);
 }
 
-void dma_reg_clear_irq_all(u32 id, unsigned long attr)
+void dma_reg_clear_irq_all(u32 id)
 {
 	u32 val = IDMA_ALL_IRQ_CLEAR;
 
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		val = ODMA_ALL_IRQ_CLEAR;
 	dma_write_mask(id, IDMA_IRQ, val, val);
 }
 
@@ -405,24 +256,12 @@ void dma_reg_set_irq_mask_framedone(u32 id, u32 en)
 	dma_write_mask(id, IDMA_IRQ, val, IDMA_IRQ_FRAMEDONE_MASK);
 }
 
-/* for ODMA SLICE_DONE */
-void dma_reg_set_irq_mask_slice_done_all(u32 id, u32 en)
-{
-	u32 val = en ? ~0 : 0;
-	dma_write_mask(id, ODMA_IRQ, val, ODMA_ALL_SLICE_DONE_MASK);
-}
-
 void dma_reg_set_irq_mask_all(u32 id, u32 en)
 {
 	u32 val = 0;
 
 	val = en ? ~0 : 0;
 	dma_write_mask(id, IDMA_IRQ, val, IDMA_ALL_IRQ_MASK);
-}
-
-void dma_reg_set_irq_disable(u32 id)
-{
-	dma_write_mask(id, IDMA_IRQ, 0, IDMA_IRQ_ENABLE);
 }
 
 void dma_reg_set_irq_enable(u32 id)
@@ -438,173 +277,128 @@ void dma_reg_set_in_vr_mode(u32 id, u32 en)
 	dma_write_mask(id, IDMA_IN_CON, val, IDMA_VR_MODE_EN);
 }
 
-#if 0 /* not used */
-void dma_reg_set_in_ic_max(u32 id, u32 ic_num, unsigned long attr)
+void dma_reg_set_in_ic_max(u32 id, u32 ic_num)
 {
 	u32 val, mask;
 
 	val = IDMA_IN_IC_MAX(ic_num);
 	mask = IDMA_IN_IC_MAX_MASK;
-
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write_mask(id, ODMA_OUT_CON0, val, mask);
-	else
-		dma_write_mask(id, IDMA_IN_CON, val, mask);
+	dma_write_mask(id, IDMA_IN_CON, val, mask);
 }
-#endif
 
-void dma_reg_set_img_format(u32 id, u32 fmt, unsigned long attr)
+void dma_reg_set_img_format(u32 id, u32 fmt)
 {
 	u32 val, mask;
 
 	val = IDMA_IMG_FORMAT(fmt);
 	mask = IDMA_IMG_FORMAT_MASK;
-
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write_mask(id, ODMA_OUT_CON0, val, mask);
-	else
-		dma_write_mask(id, IDMA_IN_CON, val, mask);
+	dma_write_mask(id, IDMA_IN_CON, val, mask);
 }
 
 void dma_reg_set_rotation(u32 id, u32 rot)
 {
 	u32 val, mask;
 
-	/* ODMA doesn't support rotation */
-	// if (test_bit(DPP_ATTR_ODMA, &attr))
-	// 	return;
-
 	val = IDMA_ROTATION(rot);
 	mask = IDMA_ROTATION_MASK;
 	dma_write_mask(id, IDMA_IN_CON, val, mask);
 }
 
-void dma_reg_set_afbc_en(u32 id, u32 en, unsigned long attr)
+void dma_reg_set_afbc_en(u32 id, u32 en)
 {
 	u32 val = 0;
 
 	val = en ? ~0 : 0;
 
-	if (!test_bit(DPP_ATTR_AFBC, &attr))
+	if ((id != IDMA_VGF0) && (id != IDMA_VGF1))
 		return;
 	dma_write_mask(id, IDMA_IN_CON, val, IDMA_AFBC_EN);
 }
 
-#if 0 /* not used */
-void dma_reg_set_afbc_timeout_en(u32 id, u32 en, unsigned long attr)
+void dma_reg_set_afbc_timeout_en(u32 id, u32 en)
 {
 	u32 val = 0;
 
 	val = en ? ~0 : 0;
 
-	if (!test_bit(DPP_ATTR_AFBC, &attr))
+	if ((id != IDMA_VGF0) && (id != IDMA_VGF1))
 		return;
 	dma_write_mask(id, IDMA_IN_CON, val, IDMA_AFBC_TO_EN);
 }
 
-void dma_reg_set_in_chroma_stride_sel(u32 id, u32 en, unsigned long attr)
+void dma_reg_set_in_chroma_stride_sel(u32 id, u32 en)
 {
 	u32 val, mask;
 
 	val = en ? ~0 : 0;
 	mask = IDMA_IN_CHROMINANCE_STRIDE_SEL;
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write_mask(id, ODMA_OUT_CON0, val, mask);
-	else
-		dma_write_mask(id, IDMA_IN_CON, val, mask);
+	dma_write_mask(id, IDMA_IN_CON, val, mask);
 }
-#endif
 
-void dma_reg_set_block_en(u32 id, u32 en, unsigned long attr)
+void dma_reg_set_block_en(u32 id, u32 en)
 {
 	u32 val = 0;
 
 	val = en ? ~0 : 0;
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		return;
 	dma_write_mask(id, IDMA_IN_CON, val, IDMA_BLOCK_EN);
 }
 
-void dma_reg_set_out_frame_alpha(u32 id, u32 alpha, unsigned long attr)
+void dma_reg_set_out_frame_alpha(u32 id, u32 alpha)
 {
 	u32 val, mask;
 
 	val = IDMA_OUT_FRAME_ALPHA(alpha);
 	mask = IDMA_OUT_FRAME_ALPHA_MASK;
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write_mask(id, ODMA_OUT_CON1, val, mask);
-	else
-		dma_write_mask(id, IDMA_OUT_CON, val, mask);
 	dma_write_mask(id, IDMA_OUT_CON, val, mask);
 }
 
 /* IDMA : SRC_SIZE, ODMA : DST_SIZE */
-void dma_reg_set_buf_size(u32 id, u32 w, u32 h, unsigned long attr)
+void dma_reg_set_buf_size(u32 id, u32 w, u32 h)
 {
 	u32 val;
 
 	val = (IDMA_SRC_HEIGHT(h) | IDMA_SRC_WIDTH(w));
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write(id, ODMA_DST_SIZE, val);
-	else
-		dma_write(id, IDMA_SRC_SIZE, val);
+	dma_write(id, IDMA_SRC_SIZE, val);
 }
 
 /* IDMA : SRC_OFFSET, ODMA : DST_OFFSET */
-void dma_reg_set_buf_offset(u32 id, u32 x, u32 y, unsigned long attr)
+void dma_reg_set_buf_offset(u32 id, u32 x, u32 y)
 {
 	u32 val;
 
 	val = (IDMA_SRC_OFFSET_Y(y) | IDMA_SRC_OFFSET_X(x));
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write(id, ODMA_DST_OFFSET, val);
-	else
-		dma_write(id, IDMA_SRC_OFFSET, val);
 	dma_write(id, IDMA_SRC_OFFSET, val);
 }
 
-void dma_reg_set_img_size(u32 id, u32 w, u32 h, unsigned long attr)
+void dma_reg_set_img_size(u32 id, u32 w, u32 h)
 {
 	u32 val;
 
 	val = (IDMA_IMG_HEIGHT(h) | IDMA_IMG_WIDTH(w));
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		dma_write(id, ODMA_OUT_IMG_SIZE, val);
-		wb_reg_set_dst_size(id, w, h);
-	} else {
-		dma_write(id, IDMA_IMG_SIZE, val);
-	}
+	dma_write(id, IDMA_IMG_SIZE, val);
 }
 
-#if 0
-void dma_reg_set_chroma_stride(u32 id, u32 stride, unsigned long attr)
+void dma_reg_set_chroma_stride(u32 id, u32 stride)
 {
 	u32 val, mask;
 
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		return;
 	val = IDMA_CHROMA_STRIDE(stride);
 	mask = IDMA_CHROMA_STRIDE_MASK;
 	dma_write_mask(id, IDMA_CHROMINANCE_STRIDE, val, mask);
 }
-#endif
 
-void dma_reg_set_block_offset(u32 id, u32 x, u32 y, unsigned long attr)
+void dma_reg_set_block_offset(u32 id, u32 x, u32 y)
 {
 	u32 val;
 
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		return;
 	val = (IDMA_BLK_OFFSET_Y(y) | IDMA_BLK_OFFSET_X(x));
 	dma_write(id, IDMA_BLOCK_OFFSET, val);
 }
 
-void dma_reg_set_block_size(u32 id, u32 w, u32 h, unsigned long attr)
+void dma_reg_set_block_size(u32 id, u32 w, u32 h)
 {
 	u32 val;
 
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		return;
 	val = (IDMA_BLK_HEIGHT(h) | IDMA_BLK_WIDTH(w));
 	dma_write(id, IDMA_BLOCK_SIZE, val);
 }
@@ -627,79 +421,22 @@ void dma_reg_set_perf_degradation_en(u32 id, u32 en)
 			val, DPU_DMA_DEGRADATION_EN);
 }
 
-void dma_reg_set_in_qos_lut(u32 id, u32 lut_id, u32 qos_t, unsigned long attr)
+void dma_reg_set_in_qos_lut(u32 id, u32 lut_id, u32 qos_t)
 {
 	u32 reg_id;
 
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		if (lut_id == 0) /* TODO: reg_id will be changed */
-			reg_id = ODMA_OUT_QOS_LUT07_00;
-		else
-			reg_id = ODMA_OUT_QOS_LUT15_08;
-	} else {
-		if (lut_id == 0)
-			reg_id = DPU_DMA_IN_QOS_LUT07_00;
-		else
-			reg_id = DPU_DMA_IN_QOS_LUT15_08;
-	}
+	if (lut_id == 0)
+		reg_id = DPU_DMA_IN_QOS_LUT07_00;
+	else
+		reg_id = DPU_DMA_IN_QOS_LUT15_08;
 	dma_com_write(id, reg_id, qos_t);
 }
 
-void dma_reg_set_in_base_addr(u32 id, u32 addr_y, u32 addr_c, unsigned long attr)
+void dma_reg_set_in_base_addr(u32 id, u32 addr_y, u32 addr_c)
 {
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		dma_write(id, ODMA_IN_BASE_ADDR_Y, addr_y);
-		dma_write(id, ODMA_IN_BASE_ADDR_C, addr_c);
-	} else {
-		dma_write(id, IDMA_IN_BASE_ADDR_Y, addr_y);
-		dma_write(id, IDMA_IN_BASE_ADDR_C, addr_c);
-	}
+	dma_write(id, IDMA_IN_BASE_ADDR_Y, addr_y);
+	dma_write(id, IDMA_IN_BASE_ADDR_C, addr_c);
 }
-
-#if 0
-/* (ODMA only) for SLICE_BYTE(n) */
-void dma_reg_set_slice_byte_cnt(u32 id, u32 s_id, u32 b_cnt, unsigned long attr)
-{
-	if (!test_bit(DPP_ATTR_ODMA, &attr))
-		return;
-	dma_write(id, ODMA_SLICE_BYTE_CNT(s_id), b_cnt);
-}
-
-/* (ODMA only) b_cnt[8] : 0=slice0_cnt, ..., 6=slice6_cnt, 7=frame_cnt */
-void dma_reg_set_slice_byte_cnt_all(u32 id, u32 b_cnt[8], unsigned long attr)
-{
-	u32 i;
-
-	if (!test_bit(DPP_ATTR_ODMA, &attr))
-		return;
-	for (i = 0; i < 8; i++)
-		dma_write(id, ODMA_SLICE_BYTE_CNT(i), b_cnt[i]);
-}
-
-/* ODMA only */
-void dma_reg_set_usb_wb_path_sel(u32 id, u32 p_sel, unsigned long attr)
-{
-	u32 val;
-
-	if (!test_bit(DPP_ATTR_ODMA, &attr))
-		return;
-
-	if (p_sel == USB_WB_PATH_OTF)
-		val = ~0;
-	else
-		val = 0;
-	dma_write_mask(id, ODMA_USB_TV_WB_CON, val, ODMA_USB_WB_PATH_SEL);
-}
-
-/* ODMA only */
-void dma_reg_set_usb_wb_en(u32 id, u32 en, unsigned long attr)
-{
-	u32 val = en ? ~0 : 0;
-	if (!test_bit(DPP_ATTR_ODMA, &attr))
-		return;
-	dma_write_mask(id, ODMA_USB_TV_WB_CON, val, ODMA_USB_WB_EN);
-}
-#endif
 
 void dma_reg_set_in_2b_base_addr(u32 id, u32 addr_y, u32 addr_c)
 {
@@ -707,43 +444,30 @@ void dma_reg_set_in_2b_base_addr(u32 id, u32 addr_y, u32 addr_c)
 	dma_write(id, IDMA_IN_BASE_ADDR_C2, addr_c);
 }
 
-#if 0 /* not used */
-void dma_reg_set_deadlock_num(u32 id, u32 dl_num, unsigned long attr)
+void dma_reg_set_deadlock_num(u32 id, u32 dl_num)
 {
 	u32 val, mask;
 
 	val = IDMA_DEADLOCK_VAL(dl_num);
 	mask = IDMA_DEADLOCK_VAL_MASK;
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write_mask(id, ODMA_DEADLOCK_NUM, val, mask);
-	else
-		dma_write_mask(id, IDMA_DEADLOCK_NUM, val, mask);
+	dma_write_mask(id, IDMA_DEADLOCK_NUM, val, mask);
 }
 
-void dma_reg_set_deadlock_en(u32 id, u32 en, unsigned long attr)
+void dma_reg_set_deadlock_en(u32 id, u32 en)
 {
 	u32 val = 0;
 
 	val = en ? ~0 : 0;
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		dma_write_mask(id, ODMA_DEADLOCK_NUM, val, IDMA_DEADLOCK_EN);
-	else
-		dma_write_mask(id, IDMA_DEADLOCK_NUM, val, IDMA_DEADLOCK_EN);
+	dma_write_mask(id, IDMA_DEADLOCK_NUM, val, IDMA_DEADLOCK_EN);
 }
-#endif
 
-void dma_reg_set_dynamic_gating_en_all(u32 id, u32 en, unsigned long attr)
+void dma_reg_set_dynamic_gating_en_all(u32 id, u32 en)
 {
 	u32 val, mask;
 
 	val = en ? ~0 : 0;
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		mask = ODMA_DG_EN_ALL;
-		dma_write_mask(id, ODMA_DYNAMIC_GATING_EN, val, mask);
-	} else {
-		mask = IDMA_DG_EN_ALL;
-		dma_write_mask(id, IDMA_DYNAMIC_GATING_EN, val, mask);
-	}
+	mask = IDMA_DG_EN_ALL;
+	dma_write_mask(id, IDMA_DYNAMIC_GATING_EN, val, mask);
 }
 
 void dma_reg_set_recovery_num(u32 id, u32 rcv_num)
@@ -763,20 +487,13 @@ void dma_reg_set_recovery_en(u32 id, u32 en)
 	dma_write_mask(id, IDMA_RECOVERY_CTRL, val, IDMA_RECOVERY_EN);
 }
 
-#if 0
-u32 dma_reg_get_cfg_err_state(u32 id, unsigned long attr)
+u32 dma_reg_get_cfg_err_state(u32 id)
 {
 	u32 val;
 
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		val = dma_read(id, ODMA_CFG_ERR_STATE);
-		return ODMA_CFG_ERR_GET(val);
-	} else {
-		val = dma_read(id, IDMA_CFG_ERR_STATE);
-		return IDMA_CFG_ERR_GET(val);
-	}
+	val = dma_read(id, IDMA_CFG_ERR_STATE);
+	return IDMA_CFG_ERR_GET(val);
 }
-#endif
 
 int dpp_reg_wait_op_status(u32 id)
 {
@@ -795,7 +512,7 @@ int dpp_reg_wait_op_status(u32 id)
 	return -EBUSY;
 }
 
-u32 dpp_reg_get_op_status(u32 id, unsigned long attr)
+u32 dpp_reg_get_op_status(u32 id)
 {
 	u32 val;
 
@@ -803,10 +520,7 @@ u32 dpp_reg_get_op_status(u32 id, unsigned long attr)
 	 * DPP_OP_STATUS is commonly used at WB_MUX
 	 * because bit-field is same with WB_OP_STATUS
 	 */
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		val = dpp_read(id, DPU_WB_ENABLE);
-	else
-		val = dpp_read(id, DPP_ENABLE);
+	val = dpp_read(id, DPP_ENABLE);
 	if (val & DPP_OP_STATUS)
 		return OP_STATUS_BUSY;
 
@@ -887,11 +601,6 @@ void dpp_reg_set_irq_mask_all(u32 id, u32 en)
 	dpp_write_mask(id, DPP_IRQ, val, DPP_ALL_IRQ_MASK);
 }
 
-void dpp_reg_set_irq_disable(u32 id)
-{
-	dpp_write_mask(id, DPP_IRQ, 0, DPP_IRQ_ENABLE);
-}
-
 void dpp_reg_set_irq_enable(u32 id)
 {
 	dpp_write_mask(id, DPP_IRQ, ~0, DPP_IRQ_ENABLE);
@@ -960,14 +669,13 @@ void dpp_reg_set_csc_coef(u32 id, u32 csc_std, u32 csc_rng)
 #endif
 }
 
-void dpp_reg_set_csc_config(u32 id, u32 type, unsigned long attr)
+void dpp_reg_set_csc_config(u32 id, u32 type)
 {
 	u32 csc_std = CSC_BT_601;
 	u32 csc_rng = CSC_RANGE_FULL;
-	u32 csc_type = (CSC_BT_601 | CSC_RANGE_LIMITED);
 	u32 coef_mode = CSC_COEF_HARDWIRED;
 
-	if (!test_bit(DPP_ATTR_CSC, &attr))
+	if ((id == IDMA_G0) || (id == IDMA_G1))
 		return;
 
 	csc_std = (type >> CSC_STANDARD_SHIFT) & 0x3F;
@@ -987,18 +695,6 @@ void dpp_reg_set_csc_config(u32 id, u32 type, unsigned long attr)
 		coef_mode = CSC_COEF_HARDWIRED;
 	else
 		coef_mode = CSC_COEF_CUSTOMIZED;
-
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		/* only support {601, 709, N, W} */
-		csc_type = (csc_std << 1) | (csc_rng << 0);
-		if (csc_type > 3) {
-			dpp_info("[WB] Unsupported CSC(%d) !\n", csc_type);
-			dpp_info("[WB] -> forcing BT_601_LIMITTED\n");
-			csc_type = ((CSC_BT_601 << 1) | CSC_RANGE_LIMITED);
-		}
-		wb_reg_set_rgb_type(id, csc_type);
-		return;
-	}
 
 	dpp_reg_set_csc_type(id, csc_std, csc_rng, coef_mode);
 
@@ -1287,16 +983,13 @@ void dpp_reg_control_linecnt(u32 id, u32 en, u32 mode)
 	dpp_reg_set_linecnt_en(id, en);
 }
 
-int dpp_reg_set_format(u32 id, struct dpp_params_info *p, unsigned long attr)
+int dpp_reg_set_format(u32 id, struct dpp_params_info *p)
 {
 	u32 fmt;
 	/* 0=per-frame, 1=per-pixel */
 	u32 a_sel = 0;
 	/* 0=ARGB, 1=YUV */
 	u32 fmt_type = 0;
-	/* [WB] chroma x-/y-offset when R2Y : [0, 4] */
-	u32 off_x = 0;
-	u32 off_y = 0;
 
 	switch (p->format) {
 	case DECON_PIXEL_FORMAT_ARGB_8888:
@@ -1402,21 +1095,12 @@ int dpp_reg_set_format(u32 id, struct dpp_params_info *p, unsigned long attr)
 		return -EINVAL;
 	}
 
-	dma_reg_set_img_format(id, fmt, attr);
+	dma_reg_set_img_format(id, fmt);
 	dpp_reg_set_alpha_sel(id, a_sel);
 	dpp_reg_set_img_format(id, fmt_type);
-	if (test_bit(DPP_ATTR_ODMA, &attr)) {
-		if (fmt_type) {
-			wb_reg_set_csc_r2y_en(id, 1);
-			wb_reg_set_uv_offset(id, off_x, off_y);
-		} else {
-			wb_reg_set_csc_r2y_en(id, 0);
-			wb_reg_set_uv_offset(id, 0, 0);
-		}
-	}
 
 #if defined(CONFIG_EXYNOS_AFBC)
-	dma_reg_set_afbc_en(id, p->is_comp, attr);
+	dma_reg_set_afbc_en(id, p->is_comp);
 	if (p->is_comp)
 		dma_reg_set_recovery_en(id, 1);
 	else
@@ -1426,20 +1110,20 @@ int dpp_reg_set_format(u32 id, struct dpp_params_info *p, unsigned long attr)
 	return 0;
 }
 
-void dpp_reg_set_buf_1p_addr(u32 id, struct dpp_params_info *p, unsigned long attr)
+void dpp_reg_set_buf_1p_addr(u32 id, struct dpp_params_info *p)
 {
 	/* For AFBC stream, BASE_ADDR_C must be same with BASE_ADDR_Y */
-	dma_reg_set_in_base_addr(id, p->addr[0], p->addr[0], attr);
+	dma_reg_set_in_base_addr(id, p->addr[0], p->addr[0]);
 }
 
-void dpp_reg_set_buf_2p_addr(u32 id, struct dpp_params_info *p, unsigned long attr)
+void dpp_reg_set_buf_2p_addr(u32 id, struct dpp_params_info *p)
 {
-	dma_reg_set_in_base_addr(id, p->addr[0], p->addr[1], attr);
+	dma_reg_set_in_base_addr(id, p->addr[0], p->addr[1]);
 }
 
-void dpp_reg_set_buf_4p_addr(u32 id, struct dpp_params_info *p, unsigned long attr)
+void dpp_reg_set_buf_4p_addr(u32 id, struct dpp_params_info *p)
 {
-	dma_reg_set_in_base_addr(id, p->addr[0], p->addr[1], attr);
+	dma_reg_set_in_base_addr(id, p->addr[0], p->addr[1]);
 	dma_reg_set_in_2b_base_addr(id, p->addr[2], p->addr[3]);
 }
 
@@ -1461,17 +1145,17 @@ void dma_reg_set_chroma_2bit_stride(u32 id, u32 stride)
 	dma_write_mask(id, IDMA_2BIT_STRIDE, val, mask);
 }
 
-void dpp_reg_set_buf_addr(u32 id, struct dpp_params_info *p, unsigned long attr)
+void dpp_reg_set_buf_addr(u32 id, struct dpp_params_info *p)
 {
 	if (p->is_4p) {
-		dpp_reg_set_buf_4p_addr(id, p, attr);
+		dpp_reg_set_buf_4p_addr(id, p);
 		dma_reg_set_luma_2bit_stride(id, p->y_2b_strd);
 		dma_reg_set_chroma_2bit_stride(id, p->c_2b_strd);
 	} else {
 		if (p->is_comp)
-			dpp_reg_set_buf_1p_addr(id, p, attr);
+			dpp_reg_set_buf_1p_addr(id, p);
 		else
-			dpp_reg_set_buf_2p_addr(id, p, attr);
+			dpp_reg_set_buf_2p_addr(id, p);
 	}
 	dpp_dbg("dpp id : %d, 1st-plane : 0x%p, 2nd-plane : 0x%p ",
 		id, (void *)p->addr[0], (void *)p->addr[1]);
@@ -1480,70 +1164,62 @@ void dpp_reg_set_buf_addr(u32 id, struct dpp_params_info *p, unsigned long attr)
 
 }
 
-void dpp_reg_set_size(u32 id, struct dpp_params_info *p, unsigned long attr)
+void dpp_reg_set_size(u32 id, struct dpp_params_info *p)
 {
 	/* source offset */
-	dma_reg_set_buf_offset(id, p->src.x, p->src.y, attr);
+	dma_reg_set_buf_offset(id, p->src.x, p->src.y);
 
 	/* source full(alloc) size */
-	dma_reg_set_buf_size(id, p->src.f_w, p->src.f_h, attr);
+	dma_reg_set_buf_size(id, p->src.f_w, p->src.f_h);
 
 	/* source cropped size */
-	dma_reg_set_img_size(id, p->src.w, p->src.h, attr);
+	dma_reg_set_img_size(id, p->src.w, p->src.h);
 	if (p->rot > DPP_ROT_180)
 		dpp_reg_set_img_size(id, p->src.h, p->src.w);
 	else
 		dpp_reg_set_img_size(id, p->src.w, p->src.h);
 
-	if (test_bit(DPP_ATTR_SCALE, &attr))
+	if ((id == IDMA_VGF0) || (id == IDMA_VGF1))
 		dpp_reg_set_scaled_img_size(id, p->dst.w, p->dst.h);
 }
 
-void dpp_reg_set_block_area(u32 id, struct dpp_params_info *p, unsigned long attr)
+void dpp_reg_set_block_area(u32 id, struct dpp_params_info *p)
 {
 	if (!p->is_block) {
-		dma_reg_set_block_en(id, 0, attr);
+		dma_reg_set_block_en(id, 0);
 		return;
 	}
 
-	dma_reg_set_block_offset(id, p->block.x, p->block.y, attr);
-	dma_reg_set_block_size(id, p->block.w, p->block.h, attr);
-	dma_reg_set_block_en(id, 1, attr);
+	dma_reg_set_block_offset(id, p->block.x, p->block.y);
+	dma_reg_set_block_size(id, p->block.w, p->block.h);
+	dma_reg_set_block_en(id, 1);
 
 	dpp_dbg("block x : %d, y : %d, w : %d, h : %d\n",
 			p->block.x, p->block.y, p->block.w, p->block.h);
 }
 
-#if 0
-void dpp_reg_set_plane_alpha(u32 id, u32 plane_alpha, unsigned long attr)
+void dpp_reg_set_plane_alpha(u32 id, u32 plane_alpha)
 {
 	if (plane_alpha > 0xFF)
 		dpp_info("%d is too big value\n", plane_alpha);
-	dma_reg_set_out_frame_alpha(id, plane_alpha, attr);
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		wb_reg_set_out_frame_alpha(id, plane_alpha);
-}
-#endif
-
-void dpp_reg_set_plane_alpha_fixed(u32 id, unsigned long attr)
-{
-	dma_reg_set_out_frame_alpha(id, 0xFF, attr);
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		wb_reg_set_out_frame_alpha(id, 0xFF);
+	dma_reg_set_out_frame_alpha(id, plane_alpha);
 }
 
-void dpp_reg_set_lookup_table(u32 id, unsigned long attr)
+void dpp_reg_set_plane_alpha_fixed(u32 id)
 {
-	dma_reg_set_in_qos_lut(id, 0, 0x44444444, attr);
-	dma_reg_set_in_qos_lut(id, 1, 0x44444444, attr);
+	dma_reg_set_out_frame_alpha(id, 0xFF);
 }
 
-void dpp_reg_set_dynamic_clock_gating(u32 id, u32 en, unsigned long attr)
+void dpp_reg_set_lookup_table(u32 id)
 {
-	dma_reg_set_dynamic_gating_en_all(id, en, attr);
+	dma_reg_set_in_qos_lut(id, 0, 0x44444444);
+	dma_reg_set_in_qos_lut(id, 1, 0x44444444);
+}
+
+void dpp_reg_set_dynamic_clock_gating(u32 id, u32 en)
+{
+	dma_reg_set_dynamic_gating_en_all(id, en);
 	dpp_reg_set_dynamic_gating_en_all(id, en);
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		wb_reg_set_dynamic_gating_en_all(id, 1);
 }
 
 u32 dpp_reg_get_irq_status(u32 id)
@@ -1561,64 +1237,47 @@ void dpp_reg_clear_irq(u32 id, u32 irq)
 }
 
 void dpp_constraints_params(struct dpp_size_constraints *vc,
-		struct dpp_img_format *vi, struct dpp_restriction *res)
+		struct dpp_img_format *vi)
 {
 	u32 sz_align = 1;
 
 	if (vi->yuv)
 		sz_align = 2;
 
-	vc->src_mul_w = res->src_f_w.align * sz_align;
-	vc->src_mul_h = res->src_f_h.align * sz_align;
-	vc->src_w_min = res->src_f_w.min * sz_align;
-	vc->src_w_max = res->src_f_w.max;
-	vc->src_h_min = res->src_f_h.min;
-	vc->src_h_max = res->src_f_h.max;
-	vc->img_mul_w = res->src_w.align * sz_align;
-	vc->img_mul_h = res->src_h.align * sz_align;
-	vc->img_w_min = res->src_w.min * sz_align;
-	vc->img_w_max = res->src_w.max;
-	vc->img_h_min = res->src_h.min * sz_align;
+	vc->src_mul_w = SRC_SIZE_MULTIPLE * sz_align;
+	vc->src_mul_h = SRC_SIZE_MULTIPLE * sz_align;
+	vc->src_w_min = SRC_WIDTH_MIN * sz_align;
+	vc->src_w_max = SRC_WIDTH_MAX;
+	vc->src_h_min = SRC_HEIGHT_MIN;
+	vc->src_h_max = SRC_HEIGHT_MAX;
+	vc->img_mul_w = IMG_SIZE_MULTIPLE * sz_align;
+	vc->img_mul_h = IMG_SIZE_MULTIPLE * sz_align;
+	vc->img_w_min = IMG_WIDTH_MIN * sz_align;
+	vc->img_w_max = IMG_WIDTH_MAX;
+	vc->img_h_min = IMG_HEIGHT_MIN * sz_align;
 	if (vi->rot > DPP_ROT_180)
-		vc->img_h_max = res->src_h_rot_max;
+		vc->img_h_max = IMG_ROT_HEIGHT_MAX;
 	else
-		vc->img_h_max = res->src_h.max;
-	vc->src_mul_x = res->src_x_align * sz_align;
-	vc->src_mul_y = res->src_y_align * sz_align;
+		vc->img_h_max = IMG_HEIGHT_MAX;
+	vc->src_mul_x = SRC_OFFSET_MULTIPLE * sz_align;
+	vc->src_mul_y = SRC_OFFSET_MULTIPLE * sz_align;
 
-	vc->sca_w_min = res->dst_w.min;
-	vc->sca_w_max = res->dst_w.max;
-	vc->sca_h_min = res->dst_h.min;
-	vc->sca_h_max = res->dst_h.max;
-	vc->sca_mul_w = res->dst_w.align;
-	vc->sca_mul_h = res->dst_h.align;
+	vc->sca_w_min = SCALED_WIDTH_MIN;
+	vc->sca_w_max = SCALED_WIDTH_MAX;
+	vc->sca_h_min = SCALED_HEIGHT_MIN;
+	vc->sca_h_max = SCALED_HEIGHT_MAX;
+	vc->sca_mul_w = SCALED_SIZE_MULTIPLE;
+	vc->sca_mul_h = SCALED_SIZE_MULTIPLE;
 
-	vc->blk_w_min = res->blk_w.min;
-	vc->blk_w_max = res->blk_w.max;
-	vc->blk_h_min = res->blk_h.min;
-	vc->blk_h_max = res->blk_h.max;
-	vc->blk_mul_w = res->blk_w.align;
-	vc->blk_mul_h = res->blk_h.align;
-
-	if (vi->wb) {
-		vc->src_mul_w = res->dst_f_w.align * sz_align;
-		vc->src_mul_h = res->dst_f_h.align * sz_align;
-		vc->src_w_min = res->dst_f_w.min;
-		vc->src_w_max = res->dst_f_w.max;
-		vc->src_h_min = res->dst_f_h.min;
-		vc->src_h_max = res->dst_f_h.max;
-		vc->img_mul_w = res->dst_w.align * sz_align;
-		vc->img_mul_h = res->dst_h.align * sz_align;
-		vc->img_w_min = res->dst_w.min;
-		vc->img_w_max = res->dst_w.max;
-		vc->img_h_min = res->dst_h.min;
-		vc->img_h_max = res->dst_h.max;
-		vc->src_mul_x = res->dst_x_align * sz_align;
-		vc->src_mul_y = res->dst_y_align * sz_align;
-	}
+	vc->blk_w_min = BLK_WIDTH_MIN;
+	vc->blk_w_max = BLK_WIDTH_MAX;
+	vc->blk_h_min = BLK_HEIGHT_MIN;
+	vc->blk_h_max = BLK_HEIGHT_MAX;
+	vc->blk_mul_w = BLK_SIZE_MULTIPLE;
+	vc->blk_mul_h = BLK_SIZE_MULTIPLE;
 }
 
-int dpp_reg_wait_idle_status(int id, unsigned long timeout, unsigned long attr)
+int dpp_reg_wait_idle_status(int id, unsigned long timeout)
 {
 	u32 dpp_status = 0;
 	u32 dma_status = 0;
@@ -1626,8 +1285,8 @@ int dpp_reg_wait_idle_status(int id, unsigned long timeout, unsigned long attr)
 	unsigned long cnt = timeout / delay_time;
 
 	while (cnt) {
-		dpp_status = dpp_reg_get_op_status(id, attr);
-		dma_status = dma_reg_get_op_status(id, attr);
+		dpp_status = dpp_reg_get_op_status(id);
+		dma_status = dma_reg_get_op_status(id);
 
 		if ((dpp_status == OP_STATUS_IDLE)
 			&& (dma_status == OP_STATUS_IDLE))
@@ -1648,21 +1307,19 @@ int dpp_reg_wait_idle_status(int id, unsigned long timeout, unsigned long attr)
 	return 0;
 }
 
-void dpp_reg_init(u32 id, unsigned long attr)
+void dpp_reg_init(u32 id)
 {
-	dma_reg_set_irq_mask_all(id, 1);
-	dpp_reg_set_irq_mask_all(id, 1);
-	dma_reg_set_irq_disable(id);
-	dpp_reg_set_irq_disable(id);
+	dma_reg_set_irq_mask_all(id, 0);
+	dpp_reg_set_irq_mask_all(id, 0);
+	dma_reg_set_irq_enable(id);
+	dpp_reg_set_irq_enable(id);
 
 	dma_reg_set_clock_gate_en_all(id, 0);
-	if (test_bit(DPP_ATTR_ODMA, &attr))
-		wb_reg_set_clock_gate_en_all(id, 1);
 	dpp_reg_set_clock_gate_en_all(id, 0);
 
-	dpp_reg_set_lookup_table(id, attr);
-	dpp_reg_set_dynamic_clock_gating(id, 0, attr);
-	dpp_reg_set_plane_alpha_fixed(id, attr);
+	dpp_reg_set_lookup_table(id);
+	dpp_reg_set_dynamic_clock_gating(id, 0);
+	dpp_reg_set_plane_alpha_fixed(id);
 
 	dpp_reg_control_linecnt(id, 1, 0);
 #if defined(CONFIG_EXYNOS_AFBC)
@@ -1670,17 +1327,9 @@ void dpp_reg_init(u32 id, unsigned long attr)
 #endif
 }
 
-void dpp_reg_irq_enable(u32 id)
+int dpp_reg_deinit(u32 id, bool reset)
 {
-	dma_reg_set_irq_mask_all(id, 0);
-	dpp_reg_set_irq_mask_all(id, 0);
-	dma_reg_set_irq_enable(id);
-	dpp_reg_set_irq_enable(id);
-}
-
-int dpp_reg_deinit(u32 id, bool reset, unsigned long attr)
-{
-	dma_reg_clear_irq_all(id, attr);
+	dma_reg_clear_irq_all(id);
 	dpp_reg_set_irq_clear_all(id);
 
 	dma_reg_set_irq_mask_all(id, 1);
@@ -1693,8 +1342,6 @@ int dpp_reg_deinit(u32 id, bool reset, unsigned long attr)
 		if (dpp_reg_wait_sw_reset_status(id)
 			&& dma_reg_wait_sw_reset_status(id))
 			return -EBUSY;
-		if (test_bit(DPP_ATTR_ODMA, &attr))
-			wb_reg_set_sw_reset(id);
 	}
 
 	return 0;
@@ -1850,17 +1497,16 @@ void dpp_reg_set_hdr(u32 id, struct dpp_params_info *p)
 
 }
 
-void dpp_reg_configure_params(u32 id, struct dpp_params_info *p,
-		unsigned long attr)
+void dpp_reg_configure_params(u32 id, struct dpp_params_info *p)
 {
-	dpp_reg_set_csc_config(id, p->eq_mode, attr);
+	dpp_reg_set_csc_config(id, p->eq_mode);
 	dpp_reg_set_scale_ratio(id, p);
-	dpp_reg_set_size(id, p, attr);
-	if (test_bit(DPP_ATTR_ROT, &attr))
-		dma_reg_set_rotation(id, p->rot);
-	dpp_reg_set_buf_addr(id, p, attr);
-	dpp_reg_set_block_area(id, p, attr);
-	dpp_reg_set_format(id, p, attr);
-	if (test_bit(DPP_ATTR_HDR, &attr))
+	dpp_reg_set_size(id, p);
+	dma_reg_set_rotation(id, p->rot);
+	dpp_reg_set_buf_addr(id, p);
+	dpp_reg_set_block_area(id, p);
+	dpp_reg_set_format(id, p);
+	if (id == IDMA_VGF1)
 		dpp_reg_set_hdr(id, p);
 }
+

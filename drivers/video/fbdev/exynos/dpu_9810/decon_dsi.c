@@ -103,6 +103,7 @@ static int decon_devfreq_change_task(void *data)
 }
 #endif
 
+#if defined(CONFIG_SOC_EXYNOS9810)
 int decon_register_irq(struct decon_device *decon)
 {
 	struct device *dev = decon->dev;
@@ -155,6 +156,72 @@ int decon_register_irq(struct decon_device *decon)
 
 	return ret;
 }
+#else
+int decon_register_irq(struct decon_device *decon)
+{
+	struct device *dev = decon->dev;
+	struct platform_device *pdev;
+	struct resource *res;
+	int ret = 0;
+
+	pdev = container_of(dev, struct platform_device, dev);
+
+	if (decon->dt.psr_mode == DECON_VIDEO_MODE) {
+		/* Get IRQ resource and register IRQ handler. */
+		/* 0: FIFO irq */
+		res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
+		ret = devm_request_irq(dev, res->start, decon_irq_handler,
+				IRQF_PERF_CRITICAL, pdev->name, decon);
+		if (ret) {
+			decon_err("failed to install FIFO irq\n");
+			return ret;
+		}
+	}
+
+	/* 1: FRAME START */
+	res = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
+	ret = devm_request_irq(dev, res->start, decon_irq_handler,
+			IRQF_PERF_CRITICAL, pdev->name, decon);
+	if (ret) {
+		decon_err("failed to install FRAME START irq\n");
+		return ret;
+	}
+
+	/* 2: FRAME DONE */
+	res = platform_get_resource(pdev, IORESOURCE_IRQ, 2);
+	ret = devm_request_irq(dev, res->start, decon_irq_handler,
+			IRQF_PERF_CRITICAL, pdev->name, decon);
+	if (ret) {
+		decon_err("failed to install FRAME DONE irq\n");
+		return ret;
+	}
+
+	/* 3: EXTRA: resource conflict, timeout and error irq */
+	res = platform_get_resource(pdev, IORESOURCE_IRQ, 3);
+	ret = devm_request_irq(dev, res->start, decon_irq_handler,
+			IRQF_PERF_CRITICAL, pdev->name, decon);
+	if (ret) {
+		decon_err("failed to install EXTRA irq\n");
+		return ret;
+	}
+
+	/*
+	 * If below IRQs are needed, please define irq number sequence
+	 * like below
+	 *
+	 * DECON0
+	 * 4: DIMMING_START
+	 * 5: DIMMING_END
+	 * 6: DQE_DIMMING_START
+	 * 7: DQE_DIMMING_END
+	 *
+	 * DECON2
+	 * 4: VSTATUS
+	 */
+
+	return ret;
+}
+#endif
 
 int decon_get_clocks(struct decon_device *decon)
 {
@@ -1066,24 +1133,20 @@ int decon_enter_hiber(struct decon_device *decon)
 		decon->eint_status = 0;
 	}
 
-	ret = decon_reg_stop(decon->id, decon->dt.out_idx[0], &psr, true);
+	ret = decon_reg_stop(decon->id, decon->dt.out_idx[0], &psr);
 	if (ret < 0)
 		decon_dump(decon, REQ_DSI_DUMP);
 
 	decon_reg_clear_int_all(decon->id);
 
 	/* DMA protection disable must be happen on dpp domain is alive */
-	if (decon->dt.out_type != DECON_OUT_WB) {
 #if defined(CONFIG_EXYNOS_CONTENT_PATH_PROTECTION)
-		decon_set_protected_content(decon, NULL);
+	decon_set_protected_content(decon, NULL);
 #endif
-		decon->cur_using_dpp = 0;
-		decon_dpp_stop(decon, false);
-	}
+	decon->cur_using_dpp = 0;
+	decon_dpp_stop(decon, false);
 
-#if defined(CONFIG_EXYNOS9810_BTS)
 	decon->bts.ops->bts_release_bw(decon);
-#endif
 
 	ret = decon_set_out_sd_state(decon, DECON_STATE_HIBER);
 	if (ret < 0) {

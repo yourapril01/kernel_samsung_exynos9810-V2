@@ -597,6 +597,7 @@ static int common_lcd_notify(struct dsim_device *dsim, void *data)
 	return 0;
 }
 
+#ifdef CONFIG_SUPPORT_DOZE
 static int common_lcd_doze(struct dsim_device *dsim)
 {
 	int ret;
@@ -622,15 +623,16 @@ static int common_lcd_doze_suspend(struct dsim_device *dsim)
 
 	return 0;
 }
+#endif
 
 #ifdef CONFIG_SUPPORT_DSU
-static int common_lcd_dsu(struct dsim_device *dsim, int mres_idx)
+static int common_lcd_dsu(struct dsim_device *dsim, struct dsu_info *dsu)
 {
 	int ret = 0;
 
-	ret = dsim_ioctl_panel(dsim, PANEL_IOC_SET_DSU, &mres_idx);
+	ret = dsim_ioctl_panel(dsim, PANEL_IOC_SET_DSU, dsu);
 	if (ret) {
-		dsim_err("DSIM:ERR:%s:failed to set multi-resolution\n", __func__);
+		dsim_err("DSIM:ERR:%s:failed to set dsu\n", __func__);
 		goto dsu_exit;
 	}
 
@@ -658,9 +660,11 @@ struct dsim_lcd_driver common_mipi_lcd_driver = {
 	.displayon	= common_lcd_displayon,
 	.notify		= common_lcd_notify,
 	.set_error_cb	= common_lcd_set_error_cb,
+#ifdef CONFIG_SUPPORT_DOZE
 	.doze		= common_lcd_doze,
 	.doze_suspend	= common_lcd_doze_suspend,
+#endif
 #ifdef CONFIG_SUPPORT_DSU
-	.mres		= common_lcd_dsu,
+	.dsu = common_lcd_dsu,
 #endif
 };

@@ -45,9 +45,13 @@ EXPORT_SYMBOL(dsim_drvdata);
 static char *dsim_state_names[] = {
 	"INIT",
 	"ON",
+#ifdef CONFIG_SUPPORT_DOZE
 	"DOZE",
+#endif
 	"ULPS",
+#ifdef CONFIG_SUPPORT_DOZE
 	"DOZE_SUSPEND",
+#endif
 	"OFF",
 };
 
@@ -62,6 +66,7 @@ static void __dsim_dump(struct dsim_device *dsim)
 	print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 32, 4,
 			dsim->res.regs, 0xFC, false);
 
+#if defined(CONFIG_SOC_EXYNOS9810)
 	dsim_info("=== DSIM %d DPHY SFR DUMP ===\n", dsim->id);
 	/* DPHY dump */
 	/* PMSK */
@@ -86,6 +91,7 @@ static void __dsim_dump(struct dsim_device *dsim)
 	/* Data lane : D3 */
 	print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 32, 4,
 		dsim->res.phy_regs + 0x2080, 0x30, false);
+#endif
 
 	/* restore to avoid size mismatch (possible config error at DECON) */
 	dsim_reg_enable_shadow_read(dsim->id, 1);
@@ -493,7 +499,8 @@ static irqreturn_t dsim_irq_handler(int irq, void *dev_id)
 	}
 #endif
 
-	int_src = dsim_reg_get_int_and_clear(dsim->id);
+	int_src = readl(dsim->res.regs + DSIM_INTSRC);
+
 	if (int_src & DSIM_INTSRC_SFR_PH_FIFO_EMPTY) {
 		del_timer(&dsim->cmd_timer);
 		complete(&dsim->ph_wr_comp);
@@ -521,6 +528,8 @@ static irqreturn_t dsim_irq_handler(int irq, void *dev_id)
 			wake_up_interruptible_all(&decon->vsync.wait);
 		}
 	}
+
+	dsim_reg_clear_int(dsim->id, int_src);
 
 	spin_unlock(&dsim->slock);
 
@@ -783,8 +792,10 @@ static int _dsim_enable(struct dsim_device *dsim, enum dsim_state state)
 		}
 	}
 
+#if defined(CONFIG_SOC_EXYNOS9810)
 	/* choose OSC_CLK */
 	dsim_reg_set_link_clock(dsim->id, 0);
+#endif
 	/* Enable DPHY reset : DPHY reset start */
 	dsim_reg_dphy_resetn(dsim->id, 1);
 
@@ -797,7 +808,9 @@ static int _dsim_enable(struct dsim_device *dsim, enum dsim_state state)
 
 	dsim_reg_set_lanes(dsim->id, dsim->data_lane, 1);
 	dsim_reg_dphy_resetn(dsim->id, 0); /* Release DPHY reset */
+#if defined(CONFIG_SOC_EXYNOS9810)
 	dsim_reg_set_link_clock(dsim->id, 1);	/* Selection to word clock */
+#endif
 	dsim_reg_set_esc_clk_on_lane(dsim->id, 1, dsim->data_lane);
 	dsim_reg_enable_word_clock(dsim->id, 1);
 
@@ -856,6 +869,7 @@ out:
 	return ret;
 }
 
+#ifdef CONFIG_SUPPORT_DOZE
 static int dsim_doze(struct dsim_device *dsim)
 {
 	int ret;
@@ -883,6 +897,7 @@ static int dsim_doze(struct dsim_device *dsim)
 out:
 	return ret;
 }
+#endif
 
 static int _dsim_disable(struct dsim_device *dsim, enum dsim_state state)
 {
@@ -950,6 +965,7 @@ out:
 	return ret;
 }
 
+#ifdef CONFIG_SUPPORT_DOZE
 static int dsim_doze_suspend(struct dsim_device *dsim)
 {
 	int ret;
@@ -976,6 +992,7 @@ static int dsim_doze_suspend(struct dsim_device *dsim)
 out:
 	return ret;
 }
+#endif
 
 static int dsim_enter_ulps(struct dsim_device *dsim)
 {
@@ -1050,8 +1067,10 @@ static int dsim_exit_ulps(struct dsim_device *dsim)
 
 	enable_irq(dsim->res.irq);
 
+#if defined(CONFIG_SOC_EXYNOS9810)
 	/* choose OSC_CLK */
 	dsim_reg_set_link_clock(dsim->id, 0);
+#endif
 	/* Enable DPHY reset : DPHY reset start */
 	dsim_reg_dphy_resetn(dsim->id, 1);
 	/* DSIM Link SW reset */
@@ -1062,7 +1081,9 @@ static int dsim_exit_ulps(struct dsim_device *dsim)
 
 	dsim_reg_set_lanes(dsim->id, dsim->data_lane, 1);
 	dsim_reg_dphy_resetn(dsim->id, 0); /* release DPHY reset */
+#if defined(CONFIG_SOC_EXYNOS9810)
 	dsim_reg_set_link_clock(dsim->id, 1);	/* Selection to word clock */
+#endif
 
 	dsim_reg_set_esc_clk_on_lane(dsim->id, 1, dsim->data_lane);
 	dsim_reg_enable_word_clock(dsim->id, 1);
@@ -1098,6 +1119,23 @@ static int dsim_s_stream(struct v4l2_subdev *sd, int enable)
 		return dsim_disable(dsim);
 }
 
+
+#ifdef CONFIG_SUPPORT_DSU
+static int set_dsim_dsu(struct dsim_device *dsim, struct dsu_info *dsu)
+{
+	int ret = 0;
+
+	dsim_info("DSIM:INFO:%s:mode:%d, res:%d,%d,%d,%d\n",
+		__func__, dsu->mode, dsu->left, dsu->top, dsu->right, dsu->bottom);
+
+	call_panel_ops(dsim, dsu, dsim, dsu);
+
+	dsim_reg_set_dsu(dsim->id, &dsim->lcd_info);
+
+	return ret;
+}
+#endif
+
 static long dsim_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
 {
 	struct dsim_device *dsim = container_of(sd, struct dsim_device, sd);
@@ -1126,6 +1164,7 @@ static long dsim_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
 	case EXYNOS_DPU_GET_ACLK:
 		return clk_get_rate(dsim->res.aclk);
 
+#ifdef CONFIG_SUPPORT_DOZE
 	case DSIM_IOC_DOZE:
 		ret = dsim_doze(dsim);
 		break;
@@ -1133,6 +1172,13 @@ static long dsim_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
 	case DSIM_IOC_DOZE_SUSPEND:
 		ret = dsim_doze_suspend(dsim);
 		break;
+#endif
+
+#ifdef CONFIG_SUPPORT_DSU
+	case DSIM_IOC_DSU:
+		ret = set_dsim_dsu(dsim, (struct dsu_info *)arg);
+		break;
+#endif
 
 #if defined(CONFIG_EXYNOS_COMMON_PANEL)
 	case DSIM_IOC_NOTIFY:
@@ -1563,6 +1609,7 @@ static int dsim_init_resources(struct dsim_device *dsim, struct platform_device 
 		return -EINVAL;
 	}
 
+#if defined(CONFIG_SOC_EXYNOS9810)
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
 	if (!res) {
 		dsim_err("failed to get mem resource\n");
@@ -1575,6 +1622,7 @@ static int dsim_init_resources(struct dsim_device *dsim, struct platform_device 
 		dsim_err("failed to remap DSIM DPHY SFR region\n");
 		return -EINVAL;
 	}
+#endif
 
 	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
 	if (!res) {
@@ -1737,7 +1785,11 @@ static int dsim_runtime_resume(struct device *dev)
 }
 
 static const struct of_device_id dsim_of_match[] = {
+#if defined(CONFIG_SOC_EXYNOS9810)
 	{ .compatible = "samsung,exynos9-dsim" },
+#else
+	{ .compatible = "samsung,exynos8-dsim" },
+#endif
 	{},
 };
 MODULE_DEVICE_TABLE(of, dsim_of_match);

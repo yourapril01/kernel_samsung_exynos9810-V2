@@ -31,17 +31,49 @@
 extern int dpp_log_level;
 
 #define DPP_MODULE_NAME		"exynos-dpp"
-#define MAX_DPP_CNT		7
-#define MAX_FMT_CNT		64
-#define DEFAULT_FMT_CNT		9
+#define MAX_DPP_CNT		6
 
 /* about 1msec @ ACLK=630MHz */
 #define INIT_RCV_NUM		630000
 
+#define SRC_SIZE_MULTIPLE	1
 #define SRC_WIDTH_MIN		16
 #define SRC_WIDTH_MAX		65534
 #define SRC_HEIGHT_MIN		16
 #define SRC_HEIGHT_MAX		8190
+#define IMG_SIZE_MULTIPLE	1
+#define IMG_WIDTH_MIN		16
+#define IMG_WIDTH_MAX		4096
+#define IMG_HEIGHT_MIN		16
+#define IMG_HEIGHT_MAX		4096
+#define IMG_ROT_HEIGHT_MAX	2160
+#define SRC_OFFSET_MULTIPLE	1
+
+#define SCALED_WIDTH_MIN	16
+#define SCALED_WIDTH_MAX	4096
+#define SCALED_HEIGHT_MIN	16
+#define SCALED_HEIGHT_MAX	4096
+#define SCALED_SIZE_MULTIPLE	1
+#define SCALED_SIZE_MULTIPLE	1
+
+#define BLK_WIDTH_MIN		4
+#define BLK_WIDTH_MAX		4096
+#define BLK_HEIGHT_MIN		1
+#define BLK_HEIGHT_MAX		4096
+#define BLK_SIZE_MULTIPLE	1
+#define BLK_SIZE_MULTIPLE	1
+
+#define DST_SIZE_MULTIPLE	1
+#define DST_SIZE_WIDTH_MIN	16
+#define DST_SIZE_WIDTH_MAX	8190
+#define DST_SIZE_HEIGHT_MIN	16
+#define DST_SIZE_HEIGHT_MAX	8190
+#define DST_OFFSET_MULTIPLE	1
+#define DST_IMG_MULTIPLE	1
+#define DST_IMG_WIDTH_MIN	16
+#define DST_IMG_WIDTH_MAX	4096
+#define DST_IMG_HEIGHT_MIN	16
+#define DST_IMG_HEIGHT_MAX	4096
 
 #define check_align(width, height, align_w, align_h)\
 	(IS_ALIGNED(width, align_w) && IS_ALIGNED(height, align_h))
@@ -130,7 +162,6 @@ struct dpp_img_format {
 	u32		yuv;
 	u32		yuv422;
 	u32		yuv420;
-	u32		wb;
 };
 
 enum dpp_cfg_err {
@@ -167,21 +198,6 @@ enum dpp_reg_area {
 	REG_AREA_DMA_COM,
 };
 
-enum dpp_attr {
-	DPP_ATTR_AFBC		= 0,
-	DPP_ATTR_BLOCK		= 1,
-	DPP_ATTR_FLIP		= 2,
-	DPP_ATTR_ROT		= 3,
-	DPP_ATTR_CSC		= 4,
-	DPP_ATTR_SCALE		= 5,
-	DPP_ATTR_HDR		= 6,
-	DPP_ATTR_HDR10		= 7,
-
-	DPP_ATTR_IDMA		= 16,
-	DPP_ATTR_ODMA		= 17,
-	DPP_ATTR_DPP		= 18,
-};
-
 struct dpp_resources {
 	struct clk *gate;
 	void __iomem *regs;
@@ -197,61 +213,8 @@ struct dpp_debug {
 	u32 recovery_cnt;
 };
 
-struct dpp_size_range {
-	u32 min;
-	u32 max;
-	u32 align;
-};
-
-struct dpp_restriction {
-	struct dpp_size_range src_f_w;
-	struct dpp_size_range src_f_h;
-	struct dpp_size_range src_w;
-	struct dpp_size_range src_h;
-	u32 src_x_align;
-	u32 src_y_align;
-
-	struct dpp_size_range dst_f_w;
-	struct dpp_size_range dst_f_h;
-	struct dpp_size_range dst_w;
-	struct dpp_size_range dst_h;
-	u32 dst_x_align;
-	u32 dst_y_align;
-
-	struct dpp_size_range blk_w;
-	struct dpp_size_range blk_h;
-	u32 blk_x_align;
-	u32 blk_y_align;
-
-	u32 src_h_rot_max; /* limit of source img height in case of rotation */
-
-	u32 format[MAX_FMT_CNT]; /* supported format list for each DPP channel */
-	int format_cnt;
-
-	u32 scale_down;
-	u32 scale_up;
-
-	u32 reserved[6];
-};
-
-struct dpp_ch_restriction {
-	int id;
-	unsigned long attr;
-
-	struct dpp_restriction restriction;
-	u32 reserved[4];
-};
-
-struct dpp_restrictions_info {
-	u32 ver; /* version of dpp_restrictions_info structure */
-	struct dpp_ch_restriction dpp_ch[MAX_DPP_CNT];
-	int dpp_cnt;
-	u32 reserved[4];
-};
-
 struct dpp_device {
 	int id;
-	unsigned long attr;
 	enum dpp_state state;
 	struct device *dev;
 	struct v4l2_subdev sd;
@@ -262,8 +225,6 @@ struct dpp_device {
 	spinlock_t slock;
 	spinlock_t dma_slock;
 	struct mutex lock;
-	bool hold_rpm_on_boot;
-	struct dpp_restriction restriction;
 };
 
 struct dpp_params_info {
@@ -400,33 +361,28 @@ static inline void dpp_select_format(struct dpp_device *dpp,
 	vi->yuv = is_yuv(config);
 	vi->yuv422 = is_yuv422(config);
 	vi->yuv420 = is_yuv420(config);
-	vi->wb = test_bit(DPP_ATTR_ODMA, &dpp->attr);
 }
 
 void dpp_dump(struct dpp_device *dpp);
-void dpp_release_rpm_hold(u32 id);
 
 /* DPU DMA low-level APIs exposed to DPP driver */
-u32 dma_reg_get_irq_status(u32 id, unsigned long attr);
-void dma_reg_clear_irq(u32 id, u32 irq, unsigned long attr);
+u32 dma_reg_get_irq_status(u32 id);
+void dma_reg_clear_irq(u32 id, u32 irq);
 
 /* BIST mode */
 void dma_reg_set_test_pattern(u32 id, u32 pat_id, u32 pat_dat[4]);
 void dma_reg_set_ch_map(u32 id, u32 dpp_id, u32 to_pat);
 void dma_reg_set_test_en(u32 id,u32 en);
 
-struct dpp_restriction;
-
 /* DPP low-level APIs exposed to DPP driver */
-void dpp_reg_irq_enable(u32 id);
-void dpp_reg_init(u32 id, unsigned long attr);
-int dpp_reg_deinit(u32 id, bool reset, unsigned long attr);
-void dpp_reg_configure_params(u32 id, struct dpp_params_info *p, unsigned long attr);
+void dpp_reg_init(u32 id);
+int dpp_reg_deinit(u32 id, bool reset);
+void dpp_reg_configure_params(u32 id, struct dpp_params_info *p);
 u32 dpp_reg_get_irq_status(u32 id);
 void dpp_reg_clear_irq(u32 id, u32 irq);
 void dpp_constraints_params(struct dpp_size_constraints *vc,
-					struct dpp_img_format *vi, struct dpp_restriction *res);
-int dpp_reg_wait_idle_status(int id, unsigned long timeout, unsigned long attr);
+					struct dpp_img_format *vi);
+int dpp_reg_wait_idle_status(int id, unsigned long timeout);
 void dma_reg_set_recovery_num(u32 id, u32 rcv_num);
 
 /* DPU DMA DEBUG */
@@ -437,10 +393,8 @@ void dma_reg_set_common_debug(u32 id);
 #define DPP_WIN_CONFIG			_IOW('P', 0, struct decon_win_config)
 #define DPP_STOP			_IOW('P', 1, unsigned long)
 #define DPP_DUMP			_IOW('P', 2, u32)
-#define DPP_WB_WAIT_FOR_FRAMEDONE	_IOR('P', 3, u32)
 #define DPP_WAIT_IDLE			_IOR('P', 4, unsigned long)
 #define DPP_SET_RECOVERY_NUM		_IOR('P', 5, unsigned long)
 #define DPP_GET_RECOVERY_CNT		_IOR('P', 6, unsigned long)
-#define DPP_GET_RESTRICTION		_IOR('P', 8, unsigned long)
 
 #endif /* __SAMSUNG_DPP_H__ */
