@@ -13,7 +13,7 @@
 #include <linux/of_gpio.h>
 #include <video/mipi_display.h>
 /* TODO : remove dsim dependent code */
-#include "../../dpu_everest/decon.h"
+#include "../../dpu_9810/decon.h"
 #include "../panel.h"
 #include "s6e3ha6.h"
 #include "s6e3ha6_panel.h"
@@ -610,6 +610,7 @@ int getidx_resolution_table(struct maptbl *tbl)
 int getidx_lpm_table(struct maptbl *tbl)
 {
 	int row = 0;
+#ifdef CONFIG_SUPPORT_DOZE
 	struct panel_device *panel = (struct panel_device *)tbl->pdata;
 	struct panel_properties *props = &panel->panel_data.props;
 		switch (props->alpm_mode) {
@@ -632,6 +633,7 @@ int getidx_lpm_table(struct maptbl *tbl)
 				break;
 	}
 	props->cur_alpm_mode = props->alpm_mode;
+#endif
 	return tbl->ncol * row;
 }
 

@@ -22,10 +22,10 @@
 #include <linux/workqueue.h>
 #include <linux/miscdevice.h>
 
-#include "../dpu_everest/disp_err.h"
-#include "../dpu_everest/dsim.h"
-#include "../dpu_everest/decon.h"
-#include "../dpu_everest/panels/decon_lcd.h"
+#include "../dpu_9810/disp_err.h"
+#include "../dpu_9810/dsim.h"
+#include "../dpu_9810/decon.h"
+#include "../dpu_9810/panels/decon_lcd.h"
 #include "panel.h"
 #include "mdnie.h"
 #include "copr.h"
@@ -247,6 +247,9 @@ struct panel_device {
 	struct mipi_drv_ops mipi_drv;
 
 	struct panel_state state;
+#ifdef CONFIG_SUPPORT_DOZE
+	bool boot_greenfix_done;
+#endif
 
 	struct workqueue_struct *disp_det_workqueue;
 	struct work_struct disp_det_work;
@@ -282,6 +285,8 @@ struct panel_device {
 #ifdef CONFIG_SUPPORT_DIM_FLASH
 int panel_update_dim_type(struct panel_device *panel, u32 dim_type);
 #endif
+
+extern unsigned int fix_green_screen;
 
 static inline bool IS_PANEL_PWR_ON_STATE(struct panel_device *panel)
 {
@@ -353,8 +358,10 @@ static inline int panel_aod_power_off(struct panel_device *panel)
 
 #define PANEL_IOC_PANEL_RESET			_IO(PANEL_IOC_BASE, 13)
 
+#ifdef CONFIG_SUPPORT_DOZE
 #define PANEL_IOC_DOZE					_IO(PANEL_IOC_BASE, 31)
 #define PANEL_IOC_DOZE_SUSPEND			_IO(PANEL_IOC_BASE, 32)
+#endif
 
 #ifdef CONFIG_SUPPORT_DSU
 #define PANEL_IOC_SET_DSU				_IOW(PANEL_IOC_BASE, 41, struct dsu_info *)
