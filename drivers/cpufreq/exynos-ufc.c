@@ -19,7 +19,6 @@
 #include <linux/pm_opp.h>
 #include <linux/ehmp.h>
 #include <linux/exynos-ucc.h>
-#include <linux/sysfs_helpers.h>
 
 #include <soc/samsung/cal-if.h>
 #include <soc/samsung/exynos-cpu_hotplug.h>
@@ -118,75 +117,11 @@ int exynos_cpufreq_update_volt_table()
 
 #define CPUCL0_DVFS_TYPE 2
 
-static ssize_t show_cpucl0volt_table(struct kobject *kobj,
-				struct kobj_attribute *attr, char *buf)
-{
-	return fvmap_print(buf, CPUCL0_DVFS_TYPE);
-}
 
-static ssize_t store_cpucl0volt_table(struct kobject *kobj,
-				struct kobj_attribute *attr, const char *buf,
-				size_t count)
-{
-	struct list_head *domains = get_domain_list();
-	struct exynos_cpufreq_domain *domain;
-
-	list_for_each_entry_reverse(domain, domains, list) {
-		int i, tokens;
-		int t[domain->table_size-1];
-		
-		if (domain->id == 0) {
-			if ((tokens = read_into((int*)&t, domain->table_size-1, buf, count)) < 0)
-				return -EINVAL;
-
-			if (tokens == 2)
-				fvmap_patch(CPUCL0_DVFS_TYPE, t[0], t[1]);
-			else
-				for (i = 0; i < tokens; i++)
-					fvmap_patch(CPUCL0_DVFS_TYPE, domain->freq_table[i].frequency, t[i]);
-
-			exynos_cpufreq_update_volt_table();
-		}
-	}
-
-	return count;
-}
 
 #define CPUCL1_DVFS_TYPE 3
 
-static ssize_t show_cpucl1volt_table(struct kobject *kobj,
-				struct kobj_attribute *attr, char *buf)
-{
-	return fvmap_print(buf, CPUCL1_DVFS_TYPE);
-}
 
-static ssize_t store_cpucl1volt_table(struct kobject *kobj,
-				struct kobj_attribute *attr, const char *buf,
-				size_t count)
-{
-	struct list_head *domains = get_domain_list();
-	struct exynos_cpufreq_domain *domain;
-
-	list_for_each_entry_reverse(domain, domains, list) {
-		int i, tokens;
-		int t[domain->table_size-1];
-		
-		if (domain->id == 1) {
-			if ((tokens = read_into((int*)&t, domain->table_size-1, buf, count)) < 0)
-				return -EINVAL;
-
-			if (tokens == 2)
-				fvmap_patch(CPUCL1_DVFS_TYPE, t[0], t[1]);
-			else
-				for (i = 0; i < tokens; i++)
-					fvmap_patch(CPUCL1_DVFS_TYPE, domain->freq_table[i].frequency, t[i]);
-
-			exynos_cpufreq_update_volt_table();
-		}
-	}
-
-	return count;
-}
 
 static ssize_t show_cpufreq_min_limit(struct kobject *kobj,
 				struct kobj_attribute *attr, char *buf)
@@ -698,10 +633,6 @@ out:
 
 static struct kobj_attribute cpufreq_table =
 __ATTR(cpufreq_table, 0444 , show_cpufreq_table, NULL);
-static struct kobj_attribute cpucl0volt_table =
-__ATTR(cpucl0volt_table, 0644 , show_cpucl0volt_table, store_cpucl0volt_table);
-static struct kobj_attribute cpucl1volt_table =
-__ATTR(cpucl1volt_table, 0644 , show_cpucl1volt_table, store_cpucl1volt_table);
 static struct kobj_attribute cpufreq_min_limit =
 __ATTR(cpufreq_min_limit, 0644,
 		show_cpufreq_min_limit, store_cpufreq_min_limit);
@@ -722,11 +653,7 @@ static __init void init_sysfs(void)
 	if (sysfs_create_file(power_kobj, &cpufreq_table.attr))
 		pr_err("failed to create cpufreq_table node\n");
 
-	if (sysfs_create_file(power_kobj, &cpucl0volt_table.attr))
-		pr_err("failed to create cpu cluster0 volt_table node\n");
 
-	if (sysfs_create_file(power_kobj, &cpucl1volt_table.attr))
-		pr_err("failed to create cpu cluster1 volt_table node\n");
 
 	if (sysfs_create_file(power_kobj, &cpufreq_min_limit.attr))
 		pr_err("failed to create cpufreq_min_limit node\n");
